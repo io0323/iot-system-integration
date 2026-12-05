@@ -26,6 +26,7 @@
 - P2 01⇔03：S2 UART 変換、S3 UART 断と回復、S4 01 の再起動
 - P3 03⇔02：S5 request→cmd→ack、S6 リースの更新と期限切れ・安全制約の優先、S7 再送と重複排除、S8 02 の再起動
 - P4 CI（GitHub Actions）、docs/test-spec.md（シナリオと根拠の節の対応表）、結果の表、README
+  - ruff format は P4 で、整形だけの独立したコミットとして行う（それまではかけない）
 
 ## 運用
 - フェーズごとに phase-N/... ブランチ → gh pr create。マージとタグ付けは io が行う

@@ -1,0 +1,29 @@
+# 結合テストの環境：Mosquitto（iot-common-spec の ACL・パスワード）と runner（ビルドと実行）。
+#   scripts/test.sh                 # まとめて：起動 → ビルド → pytest → 停止
+#   docker compose up -d            # 手で動かすとき。以後 scripts/*.sh はホストから呼んでも runner の中で動く
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    user: "${IOTSI_UID:-1000}:${IOTSI_GID:-1000}"
+    volumes:
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./external/iot-common-spec/deploy/mosquitto:/mosquitto/spec:ro
+      - ./logs/mosquitto:/mosquitto/log
+
+  runner:
+    build:
+      context: docker
+      dockerfile: runner.Dockerfile
+    image: iot-system-integration-runner:p1
+    init: true
+    depends_on:
+      - mosquitto
+    user: "${IOTSI_UID:-1000}:${IOTSI_GID:-1000}"
+    # ASan（作品01・02 の host-debug）が ASLR を外すのに personality() を使う
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      IOTSPEC_MQTT_PASSWORD: ${IOTSPEC_MQTT_PASSWORD:-iotspec-dev}
+    volumes:
+      - .:/work
+    command: ["sleep", "infinity"]

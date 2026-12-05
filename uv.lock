@@ -42,7 +42,7 @@ wheels = [
 
 [[package]]
 name = "iot-system-integration"
-version = "0.1.0.dev1"
+version = "0.2.0"
 source = { virtual = "." }
 dependencies = [
     { name = "iotspec" },

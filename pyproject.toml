@@ -20,6 +20,7 @@ iotspec = { path = "external/iot-common-spec" }
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 100

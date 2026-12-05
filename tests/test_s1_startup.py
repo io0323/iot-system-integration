@@ -287,6 +287,31 @@ def test_telemetry_arrives_at_profile_periods(running: Running) -> None:
     assert not stale, f"stale になったチャネル：{stale}"
 
 
+def test_gw_01_boot_after_online_once(running: Running) -> None:
+    """gw-01 の BOOT は state(online) のあとに1回だけ来る（第6章 BOOT、v0.2.5 #51・#52、open-questions #1）。
+
+    - reset_reason は第6章の7値のどれか。この環境では起動のたびに gw-01 の状態ディレクトリ（履歴DB と、
+      作品03 v0.9.3 が置く正常停止の印・前回の OS の boot_id）を空にするので「初回の起動」で、power_on になる
+      （io の指示。作品03 の詳細設計 第4章「前回の記録がない → power_on」）
+    - platform_reason は空でない文字列（#52。gw-01 は MQTT で直接送るので付けてよい）
+    観測の最後まで（telemetry の周期の確認のあと）2回目が来ないことを確かめるため、後の方で流す。
+    """
+    state = wait_online(running, GATEWAY)
+    boot = wait_boot(running, GATEWAY)
+    boots = boot_events(running.observer.records, GATEWAY)
+    assert len(boots) == 1, [b.to_json() for b in boots]
+    assert state.index < boot.index, (state.to_json(), boot.to_json())
+    detail = boot.payload.get("detail") or {}
+    running.report["gw_01_boot"] = {
+        "detail": detail,
+        "after_online_ms": round((boot.received_mono - state.received_mono) * 1000),
+        "observed_s": round(running.observer.records[-1].received_mono - boot.received_mono, 1),
+    }
+    assert detail.get("reset_reason") == "power_on", boot.to_json()
+    reason = detail.get("platform_reason")
+    assert isinstance(reason, str) and reason, boot.to_json()
+
+
 # ---------------------------------------------------------------- 全メッセージの検査
 def test_all_messages_conform_to_schema(running: Running) -> None:
     """観測した全メッセージが Schema に適合する（第1章：Schema が正、第3章 エンベロープ）。

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import secrets
 import statistics
@@ -14,93 +15,39 @@ from typing import Any
 
 import paho.mqtt.client as paho
 import pytest
-
 from iotspec.constants import STALE_PERIOD_MULTIPLIER
 from iotspec.profile import load_profile
 from iotspec.sim.mqtt import BrokerAddress
 
 from tests.conftest import Running
+from tests.support.checks import (
+    BOOT_TIMEOUT_S,
+    GATEWAY,
+    MQTT_DEVICE,
+    UART_DEVICE,
+    UART_EVENT_BOOT,
+    UART_RESET_REASON,
+    acl_denials,
+    assert_no_duplicates_and_increasing,
+    assert_schema_and_topics,
+    boot_events,
+    live,
+    uart_rows,
+    wait_boot,
+    wait_online,
+)
 from tests.support.observer import Record, by_kind
 
-DEVICES = ("gw-01", "mcu-c-01", "mcu-cpp-01")
-GATEWAY = "gw-01"
-UART_DEVICE = "mcu-c-01"
-MQTT_DEVICE = "mcu-cpp-01"
-
-ONLINE_TIMEOUT_S = 30.0
-BOOT_TIMEOUT_S = 30.0
+DEVICES = (GATEWAY, UART_DEVICE, MQTT_DEVICE)
 HISTORY_TIMEOUT_S = 15.0
 ACL_PROBE_TIMEOUT_S = 10.0
 # telemetry：どのチャネルも2回以上（間隔が測れる）届くまで待つ。上限は最長の周期の stale の基準＋余裕
 TELEMETRY_MIN_ARRIVALS = 2
 
-# エンベロープの schema → トピックの kind（第2・3章）
-KIND_OF_SCHEMA = {
-    "iot.v1.telemetry": "telemetry",
-    "iot.v1.event": "event",
-    "iot.v1.state": "state",
-    "iot.v1.cmd": "cmd",
-    "iot.v1.cmd_ack": "cmd/ack",
-    "iot.v1.request": "request",
-    "iot.v1.request_ack": "request/ack",
-}
-# UART の reset_reason の番号 → 文字列（第7章「値の対応表」、v0.2.2 #38）
-UART_RESET_REASON = {
-    0: "unknown",
-    1: "power_on",
-    2: "pin",
-    3: "watchdog",
-    4: "software",
-    5: "brownout",
-    6: "low_power",
-}
-UART_EVENT_BOOT = 1  # 第7章「値の対応表」EVENT code 1 = BOOT
-
-
-# ---------------------------------------------------------------- 記録の選び方
-def live(records: list[Record]) -> list[Record]:
-    """この実行で届いたもの（購読時に受けた retain の電文と、retain を消す空の電文を除く）。"""
-    return [r for r in records if not r.retain and r.raw]
-
-
-def online_state(records: list[Record], device_id: str) -> Record | None:
-    for r in live(records):
-        if r.is_kind(device_id, "state") and r.payload.get("status") == "online":
-            return r
-    return None
-
-
-def boot_events(records: list[Record], device_id: str) -> list[Record]:
-    return [
-        r for r in by_kind(live(records), device_id, "event") if r.payload.get("code") == "BOOT"
-    ]
-
-
-def wait_online(running: Running, device_id: str) -> Record:
-    record: Record = running.observer.wait_for(
-        lambda rs: online_state(rs, device_id),
-        ONLINE_TIMEOUT_S,
-        f"{device_id} の state が online になる",
-    )
-    return record
-
-
-def wait_boot(running: Running, device_id: str) -> Record:
-    found: list[Record] = running.observer.wait_for(
-        lambda rs: boot_events(rs, device_id),
-        BOOT_TIMEOUT_S,
-        f"{device_id} の BOOT event が届く",
-    )
-    return found[0]
-
 
 def uart_tx(running: Running, frame_type: str) -> list[dict[str, Any]]:
     """作品01 のログ（--log の JSON Lines）の送信フレーム。"""
-    return [
-        row
-        for row in running.system.jsonl("mcu-c-01.jsonl")
-        if row.get("kind") == "tx" and row.get("type") == frame_type
-    ]
+    return uart_rows(running, "mcu-c-01.jsonl", "tx", frame_type)
 
 
 # ---------------------------------------------------------------- state と bridged_by
@@ -273,8 +220,8 @@ def test_telemetry_arrives_at_profile_periods(running: Running) -> None:
                 continue
             times = arrivals[channel]
             points = [online_at[device_id], *times, end]
-            gaps = [b - a for a, b in zip(points, points[1:], strict=False)]
-            intervals = [b - a for a, b in zip(times, times[1:], strict=False)]
+            gaps = [b - a for a, b in itertools.pairwise(points)]
+            intervals = [b - a for a, b in itertools.pairwise(times)]
             measured.setdefault(device_id, {})[channel] = {
                 "period_ms": period_ms,
                 "count": len(times),
@@ -318,17 +265,7 @@ def test_all_messages_conform_to_schema(running: Running) -> None:
 
     あわせて、トピックの {device_id} とエンベロープの device_id、トピックの kind と schema が一致する（第2・3章）。
     """
-    records = live(running.observer.records)
-    assert records, "何も観測していない"
-    bad = [r.to_json() for r in records if r.errors or r.message is None]
-    assert not bad, json.dumps(bad[:5], ensure_ascii=False, indent=1)
-    mismatched = [
-        r.to_json()
-        for r in records
-        if r.device_id != r.topic_device or KIND_OF_SCHEMA.get(r.schema or "") != r.topic_kind
-    ]
-    assert not mismatched, json.dumps(mismatched[:5], ensure_ascii=False, indent=1)
-    running.report["observed_messages"] = len(records)
+    running.report["observed_messages"] = assert_schema_and_topics(running.observer.records)
 
 
 def _acl_probe(broker: BrokerAddress, client_id: str) -> None:
@@ -366,11 +303,7 @@ def test_no_acl_denials(running: Running, broker: BrokerAddress) -> None:
     while not [line for line in running.system.mosquitto_log() if "Denied" in line and probe in line]:
         assert time.monotonic() < deadline, "わざと拒否させた発行が Mosquitto のログに出ない（検査が効かない）"
         time.sleep(0.1)
-    denied = [
-        line
-        for line in running.system.mosquitto_log()
-        if ("Denied" in line or "not authorised" in line.lower()) and probe not in line
-    ]
+    denied = acl_denials(running.system.mosquitto_log(), ignore=probe)
     assert not denied, "\n".join(denied[:20])
 
 
@@ -379,28 +312,5 @@ def test_no_duplicates_and_seq_increases(running: Running) -> None:
 
     offline の state は seq を進めないので、重複・欠損の判定から外す（第5章、v0.2.1）。
     """
-    series: dict[tuple[str, str, str], list[int]] = {}
-    for r in live(running.observer.records):
-        if r.message is None:
-            continue
-        kind = KIND_OF_SCHEMA.get(r.schema or "", "")
-        if kind == "state" and r.payload.get("status") == "offline":
-            continue
-        key = (str(r.device_id), str(r.message.get("boot_id")), kind)
-        series.setdefault(key, []).append(int(r.message["seq"]))
-    assert series
-    problems: list[str] = []
-    gaps: dict[str, int] = {}
-    for key, seqs in sorted(series.items()):
-        duplicates = len(seqs) - len(set(seqs))
-        if duplicates:
-            problems.append(f"{key} の重複 {duplicates} 件")
-        not_increasing = [(a, b) for a, b in zip(seqs, seqs[1:], strict=False) if b <= a]
-        if not_increasing:
-            problems.append(f"{key} で seq が増えていない：{not_increasing[:5]}")
-        missing = sum(b - a - 1 for a, b in zip(seqs, seqs[1:], strict=False) if b > a + 1)
-        if missing:
-            gaps["/".join(key)] = missing
-    running.report["seq_series"] = {"/".join(k): len(v) for k, v in sorted(series.items())}
+    gaps = assert_no_duplicates_and_increasing(running.observer.records)
     running.report["seq_gaps"] = gaps
-    assert not problems, "\n".join(problems)

@@ -109,7 +109,7 @@ class Observer:
     def _run(self) -> None:
         try:
             asyncio.run(self._main())
-        except BaseException as exc:  # 受信スレッドの例外はテスト側で見えるように残す
+        except BaseException as exc:  # noqa: BLE001  受信スレッドの例外はテスト側で見えるように残す
             self._error = exc
             self._ready.set()
 

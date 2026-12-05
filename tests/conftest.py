@@ -3,18 +3,21 @@
 running は1モジュール（1シナリオ）で1回だけ3作品を起動する：
   retain の state を消す → 観測者が購読を始める → Mosquitto のログの位置を覚える → scripts/up.sh
 終わったら scripts/down.sh で止め、観測した全メッセージを logs/observed-<シナリオ>.jsonl に残す。
+
+モジュールに MCU_C_01_SCENARIO（作品01 のシナリオ CSV の中身。時刻は作品01 の起動からの ms）があれば、
+logs/scenario-<シナリオ>.csv に書いて作品01 に --scenario で渡す（P2 決定事項1）。
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
-
 from iotspec.sim.mqtt import BrokerAddress, broker_from_env
 
 from tests.support import retained
@@ -42,9 +45,15 @@ def running(request: pytest.FixtureRequest, broker: BrokerAddress) -> Iterator[R
         pytest.fail("runner コンテナの中で動かす（scripts/test.sh）")
     name = request.module.__name__.rsplit(".", 1)[-1].removeprefix("test_")
     asyncio.run(retained.clear())
+    env: dict[str, str] = {}
+    scenario = getattr(request.module, "MCU_C_01_SCENARIO", None)
+    if scenario:
+        csv = LOG_DIR / f"scenario-{name}.csv"
+        csv.write_text(scenario, encoding="utf-8")
+        env["IOTSI_MCU_C_01_SCENARIO"] = str(csv)
     observer = Observer(broker)
     observer.start()
-    system = System()
+    system = System(env)
     system.mark_mosquitto_log()
     run = Running(observer, system)
     try:
@@ -55,8 +64,6 @@ def running(request: pytest.FixtureRequest, broker: BrokerAddress) -> Iterator[R
         system.down()
         observer.stop()
         observer.dump(LOG_DIR / f"observed-{name}.jsonl")
-        import json
-
         (LOG_DIR / f"report-{name}.json").write_text(
             json.dumps(run.report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )

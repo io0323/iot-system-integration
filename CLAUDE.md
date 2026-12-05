@@ -15,11 +15,11 @@
 ## 構成
 - 実行環境は Linux（ローカルは Docker Compose、CI は ubuntu-latest）。Mosquitto は iot-common-spec の
   ACL 設定と gen_passwd.sh をそのまま使い、各プロセスは自分の device_id で接続する
-- UART（01⇔03）は socat の仮想シリアル対でつなぐ。01 は IOTSPEC_UART_PATH、03 はその作品の設定でパスを渡す
+- UART は tests/support の自前の中継（pty 2つ・固定パス）でつなぐ。断の間のバイトは捨てる。01 は IOTSPEC_UART_PATH（または引数）、03 はその作品の設定でパスを渡す
 - テストは pytest（Python 3.12、uv）。MQTT の観測者は iot/v1/home/# を全部購読し、
   全メッセージを iot-common-spec の Schema で検証する。04 の代わりは iotspec のシミュレータ（role app-01）で行い、request を出す
 - 刺激（温度・ボタン・センサー値）の入れ方は、各作品のホスト版がすでに持つ仕組みだけを使う。無ければ止めて報告する
-- 障害の再現（回線断・応答なし・再起動）はテスト側で行う：socat を止める、SIGSTOP/SIGCONT、プロセスの kill と再起動
+- 障害の再現（回線断・応答なし・再起動）はテスト側で行う：中継を切る、SIGSTOP/SIGCONT、プロセスの kill と再起動
 
 ## フェーズ
 - P1 骨組み：submodule、3作品のホスト版ビルド、Mosquitto、起動・停止スクリプト、観測者、シナリオ S1

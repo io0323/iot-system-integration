@@ -15,6 +15,11 @@ BIN_MCU_C_01=$BUILD_DIR/work01/mcu_c_01
 BIN_MCU_CPP_01=$BUILD_DIR/work02/mcu_cpp_01
 BIN_GW=$BUILD_DIR/work03/bin/iot-gw
 BIN_GWCTL=$BUILD_DIR/work03/bin/gwctl
+PY=$BUILD_DIR/venv/bin/python
+PID_DIR=$RUN_DIR/pids
+UART_MCU=$RUN_DIR/uart-mcu
+UART_GW=$RUN_DIR/uart-gw
+RELAY_CTL=$RUN_DIR/uart-relay.sock
 
 compose() {
   docker compose -f "$IOTSI_ROOT/docker-compose.yml" "$@"

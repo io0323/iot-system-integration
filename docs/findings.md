@@ -5,4 +5,4 @@
 
 | # | 日付 | 作品 | 内容 | 根拠 | 再現 | 状態 |
 |---|---|---|---|---|---|---|
-| F1 | 2026-12-05 | 作品03（gw-01）v0.9.2 | gw-01 が自分の BOOT event を発行しない。起動から30秒、gw-01 名義の event は1件も来ない（観測した gw-01 の event は停止時の DEVICE_OFFLINE だけ）。作品03 の docs/open-questions.md #61 にも「gw-01 が BOOT・reset_reason を発行しない」とある | spec.md 第6章 BOOT の行（発行元「全て」）、v0.2.5 #51（リセット要因の原則を「作品03自身にも当てる」） | `scripts/test.sh tests/test_s1_startup.py -k "boot_event_arrives and gw-01"`。観測は logs/observed-s1_startup.jsonl | 報告済み・判断待ち（S1 の該当項目は xfail にしていない） |
+| F1 | 2026-12-05 | 作品03（gw-01）v0.9.2 | gw-01 が自分の BOOT event を発行しない。起動から30秒、gw-01 名義の event は1件も来ない（観測した gw-01 の event は停止時の DEVICE_OFFLINE だけ）。作品03 の docs/open-questions.md #61 にも「gw-01 が BOOT・reset_reason を発行しない」とある | spec.md 第6章 BOOT の行（発行元「全て」）、v0.2.5 #51（リセット要因の原則を「作品03自身にも当てる」） | `scripts/test.sh tests/test_s1_startup.py -k "boot_event_arrives and gw-01"`。観測は logs/observed-s1_startup.jsonl | 作品03 で修正予定（open-questions #1 で A に決定。修正版のタグ v0.9.3 の予定で S1 を流し直す。xfail にはしていない） |

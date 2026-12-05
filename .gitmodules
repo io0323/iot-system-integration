@@ -1,0 +1,12 @@
+[submodule "external/iot-common-spec"]
+	path = external/iot-common-spec
+	url = https://github.com/io0323/iot-common-spec.git
+[submodule "external/iot-thermal-guard-stm32"]
+	path = external/iot-thermal-guard-stm32
+	url = https://github.com/io0323/iot-thermal-guard-stm32.git
+[submodule "external/iot-modular-node-esp32"]
+	path = external/iot-modular-node-esp32
+	url = https://github.com/io0323/iot-modular-node-esp32.git
+[submodule "external/iot-control-hub-rpi"]
+	path = external/iot-control-hub-rpi
+	url = https://github.com/io0323/iot-control-hub-rpi.git

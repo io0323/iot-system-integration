@@ -18,3 +18,17 @@ Mosquitto の conf（[deploy/mosquitto/mosquitto.conf](deploy/mosquitto/mosquitt
 `scripts/up.sh` は起動のたびにこのディレクトリを空にするので、S1 の gw-01 は毎回「初回」（`power_on`・`no_previous_record`）になり、コンテナを作り直しても作り直さなくても変わらない。
 空にしないで起動し直すと、前回 SIGTERM で止めたなら `software`（`clean_shutdown_marker`）、SIGKILL なら `watchdog`（`same_os_boot`）になる。
 コンテナの OS の boot_id は Docker のホスト（Docker Desktop なら VM）のカーネルのもので、コンテナを作り直しても同じなので、`power_on`（`new_os_boot`）にはならない。
+
+## UART の断を自前の中継で作る理由
+
+作品01 と作品03 は、それぞれ固定のパスの pty（`/tmp/iotsi/uart-mcu`・`/tmp/iotsi/uart-gw`）を開き、その間を [tests/support/uart_relay.py](tests/support/uart_relay.py) がつなぐ。
+socat でつなぐと、断を作るには socat を止めるしかない。止めると pty が閉じ、作品01 は読み出しが 0 または EIO になって終了する（作品01 のホスト版の仕様で、不具合ではない）。
+それでは「回線が切れた」ではなく「作品01 が止まった」になり、断の最中の作品01 の動き（10秒で UPSTREAM_LOST、手動指定の解除）を確かめられない。
+自前の中継は pty を開いたまま、切っている間のバイトを両方向とも捨てる（途中のフレームも切れる）。片側が閉じて開き直しても相手に EOF を見せないので、作品01 や gw-01 を起動し直すシナリオにも使える。
+切り替えの時刻と、方向ごとの中継・破棄のバイト数とフレームは `logs/uart-relay.jsonl` に残る。
+
+## テストのコードの検査
+
+```sh
+scripts/lint.sh   # tests/ に ruff（pyproject.toml の dev の依存）
+```

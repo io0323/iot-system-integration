@@ -35,8 +35,8 @@
 | | | 作品01 が送った TELEMETRY・EVENT・STATE・ACK が、同じ seq で1回ずつ変換される | 第7章 seq（v0.2.1）、#37 | 合格 |
 | S3 UART の断と回復 | [test_s3_uart_outage.py](../tests/test_s3_uart_outage.py) | 短い断 1.5秒：offline にならない | 第7章（3秒で offline）、OQ #4 | 合格 |
 | | | 長い断 15秒：3秒＋余裕で offline（bridged_by、DEVICE_OFFLINE）。作品01 は最後の HEARTBEAT から10秒で手動指定を解除し UPSTREAM_LOST（線の上で失われる）。断の1秒後の request は再送（2秒×3回、同じ cmd_ref）を使い切って failed（target_offline）、COMMAND_FAILED の reason は timeout。断の6秒後の request は rejected（target_offline） | 第7章、第4章、作品01 FR-14、作品03 #22・#25、v0.2.6 #55、OQ #3・#4 | 合格 |
-| | | 回復時の UPSTREAM_LOST：作品01 は LOST を新しいフレーム（EVENT の次の seq、その時点の uptime_ms）で送り直してから RESTORED。MQTT にも LOST（warning）→ RESTORED が1件ずつ、seq は作品01 の EVENT の seq | v0.2.6 #54 | 合格（作品01 v0.2.1。v0.9.3 との組み合わせで、online の確認の前の段まで） |
-| | | 回復：最初の有効なフレームで GET_STATUS → STATE で online（同じ boot_id、bridged_by）→ DEVICE_ONLINE。上限は HEARTBEAT の周期1秒＋最長8秒＋余裕。STATE を待つ間も同じ起動の telemetry は変換する | v0.2.6 #56 | **停止**：作品03 v0.9.3 は #56 より前の版で、次の定期 STATE まで offline のまま。作品03 v0.9.4 を待つ。xfail にしない |
+| | | 回復時の UPSTREAM_LOST：作品01 は LOST を新しいフレーム（EVENT の次の seq、その時点の uptime_ms）で送り直してから RESTORED。MQTT にも LOST（warning）→ RESTORED が1件ずつ、seq は作品01 の EVENT の seq | v0.2.6 #54 | 合格（作品01 v0.2.1） |
+| | | 回復：最初の有効なフレームで GET_STATUS → STATE で online（同じ boot_id、bridged_by）→ DEVICE_ONLINE。上限は HEARTBEAT の周期1秒＋最長8秒＋余裕。STATE を待つ間も同じ起動の telemetry は変換する | v0.2.6 #56 | 合格（作品03 v0.9.4。つないでから 0.1〜0.2秒で online。この速さだと STATE を待つ間の telemetry は来ないので、待つ間の変換は作品03 の単体・結合テストに任せる） |
 | | | 断のあとも COBS・CRC で立て直す。mcu-c-01 の欠番は中継が捨てたフレームだけ | 第7章 フレーム構造、第5章 欠損 | 合格 |
 | S4 作品01 の再起動 | [test_s4_mcu_restart.py](../tests/test_s4_mcu_restart.py) | 0.5秒の停止（power_on、別の CSV）：offline にならない。新しい boot_id の online → BOOT（power_on）、seq は数え直し、温度は新しい CSV | 第7章（3秒で offline・STATE待ち・seq）、第3章 seq、OQ #4、P2 決定事項2 | 合格 |
 | | | 6秒の停止（watchdog）：3秒＋余裕で offline（止める前の boot_id、bridged_by）と DEVICE_OFFLINE → 新しい boot_id の online → BOOT（watchdog）と DEVICE_ONLINE | 同上、第5章 offline の seq、作品01 README（MCU_C_01_RESET_REASON） | 合格 |
@@ -45,7 +45,7 @@
 | | | SIGTERM：BOOT は software（clean_shutdown_marker） | 同上 | 合格 |
 | | | mcu-c-01 が online に戻る：作品01 の最初のフレームで GET_STATUS → STATE。上限は gw-01 が UART を開いてから HEARTBEAT の周期1秒＋最長8秒＋余裕 | 第7章 STATE待ち、v0.2.6 #56 | 合格（約0.6秒） |
 | | | 作品01 は動き続け（boot_id 1つ）、上位の途絶が10秒未満なので UPSTREAM_LOST を送らない。mcu-c-01 の欠番は再起動の窓の中だけ | 作品01 FR-14、第7章 STATE待ち、第5章 | 合格 |
-| | | 再起動の前に指令がある形：gw-01 は最初の CMD（GET_STATUS）より前に HEARTBEAT（uptime_ms が前の起動より小さい）を送る。前の起動と同じ cmd_ref の GET_STATUS に STATE が返り、同じ cmd_ref の SET_FAN_OVERRIDE（700）も実行される（cmd/ack の applied 700、作品01 のファンが 700） | v0.2.6 #57 | 合格（作品01 v0.2.1・作品03 v0.9.3） |
+| | | 再起動の前に指令がある形：gw-01 は最初の CMD（GET_STATUS）より前に HEARTBEAT（uptime_ms が前の起動より小さい）を送る。前の起動と同じ cmd_ref の GET_STATUS に STATE が返り、同じ cmd_ref の SET_FAN_OVERRIDE（700）も実行される（cmd/ack の applied 700、作品01 のファンが 700） | v0.2.6 #57 | 合格（作品01 v0.2.1・作品03 v0.9.4） |
 
 ## 仕様の対象だが、このリポジトリでは確かめないもの
 

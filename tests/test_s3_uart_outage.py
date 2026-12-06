@@ -227,8 +227,11 @@ def test_resync_after_cut_and_common_checks(running: Running) -> None:
         "mcu_c_01_gaps": sorted(mcu_gaps),
         "gw_stats_uart": {k: v for k, v in (stats.get("result") or {}).items() if "uart" in k},
     }
-    # 回復後も変換が続いている（最後の telemetry が直近に届いている）
-    last = [r for r in by_kind(running.observer.records, UART_DEVICE, "telemetry")][-1]
-    assert time.monotonic() - last.received_mono < 3
+    # 回復後も変換が続いている：最後につないだあとの telemetry が届く（周期1秒＋余裕で待つ）
+    reconnected = float([e for e in log if e["event"] == "connect"][-1]["mono"])
+    wait_record(
+        running, lambda rs: [r for r in mcu(rs, "telemetry") if r.received_mono > reconnected],
+        HEARTBEAT_S + MARGIN_S, "最後につないだあとの mcu-c-01 の telemetry",
+    )
     running.report["observed_messages"] = assert_schema_and_topics(running.observer.records)
     assert not acl_denials(running.system.mosquitto_log())

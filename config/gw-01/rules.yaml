@@ -1,0 +1,25 @@
+# 結合テスト（P3 の S6・S8）用の gw-01 のルール。作品03 の rules.yaml の書式（作品03 open-questions #40）。
+# リースの更新（共通仕様 第4章「リース」：lease_s の3分の1ごとに新しい cmd_id で送り直す）を観測するため、
+# hold の指令を2本置く。lease は仕様の範囲（1〜600秒）で短くし、9秒（3秒ごとに更新）にする（P3 決定事項2）。
+#
+# 入力は作品02（mcu-cpp-01）の humidity と humidity_aux。作品02 の模擬センサーの既定（50%・40%）では成り立たず、
+# 作品02 の起動時の引数（--sim humidity=85@<秒> など）で成り立たせ、途中で既定に戻して外す（P3 決定事項1・4）。
+# 作品02 のローカルルール（led_grow は lux、pump は soil）とインターロックの入力（temp_air・soil）には重ねない。
+rules:
+  - id: iotsi-led-on-humid
+    priority: auto
+    when: {device: mcu-cpp-01, channel: humidity, op: ">=", value: 80.0}
+    for: 2s
+    hysteresis: 5.0
+    then:
+      - {action: command, device: mcu-cpp-01, op: set_actuator,
+         args: {id: led_grow, level: 700}, lease: 9s, hold: true}
+
+  - id: iotsi-pump-on-humid-aux
+    priority: auto
+    when: {device: mcu-cpp-01, channel: humidity_aux, op: ">=", value: 80.0}
+    for: 2s
+    hysteresis: 5.0
+    then:
+      - {action: command, device: mcu-cpp-01, op: set_actuator,
+         args: {id: pump, level: 1000}, lease: 9s, hold: true}

@@ -64,6 +64,12 @@ class System:
         subprocess.run([str(ROOT / "scripts" / "proc.sh"), "stop", name, signal], check=True, timeout=60)
         return sent
 
+    def signal(self, name: str, signal: str) -> float:
+        """1つのプロセスにシグナル（STOP・CONT）を送るだけ（proc.sh signal）。送る直前の時刻（monotonic）を返す。"""
+        sent = time.monotonic()
+        subprocess.run([str(ROOT / "scripts" / "proc.sh"), "signal", name, signal], check=True, timeout=30)
+        return sent
+
     def gwctl(self, *args: str) -> dict[str, Any]:
         """作品03 の gwctl --json（応答は {ok, result|error}）。"""
         done = subprocess.run(

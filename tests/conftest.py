@@ -51,6 +51,9 @@ def running(request: pytest.FixtureRequest, broker: BrokerAddress) -> Iterator[R
         csv = LOG_DIR / f"scenario-{name}.csv"
         csv.write_text(scenario, encoding="utf-8")
         env["IOTSI_MCU_C_01_SCENARIO"] = str(csv)
+    mcu_cpp_01_args = getattr(request.module, "MCU_CPP_01_ARGS", None)
+    if mcu_cpp_01_args:
+        env["IOTSI_MCU_CPP_01_ARGS"] = " ".join(mcu_cpp_01_args)
     observer = Observer(broker)
     observer.start()
     system = System(env)

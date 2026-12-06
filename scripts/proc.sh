@@ -3,10 +3,14 @@
 #   scripts/proc.sh start <relay|gw-01|mcu-c-01|mcu-cpp-01>
 #   scripts/proc.sh stop  <名前> [TERM|KILL]       既定は TERM。10秒で止まらなければ KILL
 #   scripts/proc.sh alive <名前>                   動いていれば終了コード 0
+#   scripts/proc.sh signal <名前> <STOP|CONT>      シグナルを送るだけ（応答なしを作る。終わるのを待たない）
 # 起動の指定（環境変数）：
 #   IOTSI_MCU_C_01_SCENARIO  作品01 の --scenario（CSV のパス）。なければ既定（--temp 25.0 相当）
 #   IOTSI_MCU_C_01_LOG       作品01 の --log（既定 logs/mcu-c-01.jsonl）。起動し直すたびに別の名前にする
 #   MCU_C_01_RESET_REASON    作品01 のリセット要因（作品01 の README。なければ power_on）
+#   IOTSI_MCU_CPP_01_ARGS    作品02 の起動時の引数（--sim・--sim-fault など、作品02 の README「デバッグ入力」）。空白で区切る
+#   IOTSI_MCU_CPP_01_LOG     作品02 の --log（既定 logs/mcu-cpp-01.jsonl）。起動し直すたびに別の名前にする
+#   MCU_CPP_01_RESET_REASON  作品02 のリセット要因（作品02 の README。なければ power_on）
 # ログは logs/ に追記する（起動し直しても前のログを残す）。
 . "$(dirname "$0")/lib.sh"
 in_runner "$0" "$@"
@@ -36,6 +40,12 @@ spawn() { # spawn <ログ> <コマンド...>：セッションを分けて裏で
 case $action in
 alive)
   is_alive
+  ;;
+signal)
+  sig=${3:?STOP|CONT}
+  is_alive || { log "動いていない：$name"; exit 1; }
+  kill "-$sig" "$(cat "$pid_file")"
+  log "シグナル（$sig）：$name"
   ;;
 start)
   if is_alive; then
@@ -68,7 +78,12 @@ start)
     wait_until 10 "mcu-c-01 の起動（ログの boot）" grep -q '"boot"' "$jsonl"
     ;;
   mcu-cpp-01)
-    spawn "$LOG_DIR/mcu-cpp-01.log" "$BIN_MCU_CPP_01" --broker mosquitto:1883 --log "$LOG_DIR/mcu-cpp-01.jsonl"
+    jsonl=${IOTSI_MCU_CPP_01_LOG:-$LOG_DIR/mcu-cpp-01.jsonl}
+    rm -f "$jsonl"
+    # 引数は空白で区切って渡す（値に空白を含む引数は使わない）
+    # shellcheck disable=SC2086
+    spawn "$LOG_DIR/mcu-cpp-01.log" "$BIN_MCU_CPP_01" --broker mosquitto:1883 --log "$jsonl" ${IOTSI_MCU_CPP_01_ARGS:-}
+    wait_until 10 "mcu-cpp-01 の MQTT 接続（ログの connect ok）" grep -q '"ev":"connect","result":"ok"' "$jsonl"
     ;;
   *)
     log "知らない名前：$name"

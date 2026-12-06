@@ -23,7 +23,7 @@ for bin in "$BIN_MCU_C_01" "$BIN_MCU_CPP_01" "$BIN_GW"; do
   test -x "$bin" || { log "ビルドされていない：$bin（scripts/build.sh）"; exit 1; }
 done
 rm -f "$LOG_DIR"/gw-01.log "$LOG_DIR"/gw-01-history.db "$LOG_DIR"/mcu-c-01*.log "$LOG_DIR"/mcu-c-01*.jsonl \
-      "$LOG_DIR"/mcu-cpp-01.log "$LOG_DIR"/mcu-cpp-01.jsonl "$LOG_DIR"/uart-relay.log "$LOG_DIR"/uart-relay.jsonl
+      "$LOG_DIR"/mcu-cpp-01*.log "$LOG_DIR"/mcu-cpp-01*.jsonl "$LOG_DIR"/uart-relay.log "$LOG_DIR"/uart-relay.jsonl
 rm -rf "${RUN_DIR:?}"/gw/*
 
 if [ "${IOTSI_SKIP_CLEAR_RETAINED:-}" != 1 ]; then # テストは観測を始める前に自分で消す

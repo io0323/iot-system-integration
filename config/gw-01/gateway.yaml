@@ -1,6 +1,6 @@
 # 結合テストで起動する gw-01（作品03）の gateway.yaml。
 # 形は作品03 の config/gateway.yaml と同じ。違うのは、ブローカー（compose の mosquitto）、UART のパス
-# （scripts/up.sh が --uart で socat の片側を渡す）、履歴DB と gwctl のソケットの場所、devices・requests・rules の場所。
+# （scripts/proc.sh が --uart で UART の中継の片側 /tmp/iotsi/uart-gw を渡す）、履歴DB と gwctl のソケットの場所、devices・requests・rules の場所。
 # devices・requests・rules は作品03 のファイルをそのまま読む（作品のファイルは変えない）：
 #   devices.yaml  = 作品03 の config/devices.yaml（mcu-c-01・mcu-cpp-01 をプロファイルで登録）
 #   requests.yaml = 作品03 の ci/requests.yaml（契約テスト・結合テスト用の許可リスト）

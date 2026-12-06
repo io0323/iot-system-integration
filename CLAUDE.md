@@ -6,8 +6,7 @@
 - 共通仕様は iot-common-spec（docs/spec.md・schemas/・CHANGELOG・open-questions）が正。
   テストの期待値は必ず仕様の節や決定番号（#NN）を根拠にし、作品の実装から逆算しない
 - 各作品は git submodule で取り込み、タグに固定する。どのタグの組み合わせで通ったかを versions.lock.md に記録する
-  - iot-common-spec v0.2.5 / iot-thermal-guard-stm32（01, mcu-c-01）v0.2.0 /
-    iot-modular-node-esp32（02, mcu-cpp-01）v0.1.2 / iot-control-hub-rpi（03, gw-01）v0.9.0 以降
+  - 各作品と共通仕様の版は versions.lock.md を正とする（タグに固定し、上げたら versions.lock.md と結果の表を更新する）
 - このリポジトリからは作品のコードを変更しない。パッチを当てて通すことも禁止
   作品側の不具合・仕様とのずれを見つけたら docs/findings.md に記録し（再現手順・根拠の節・どの作品か）、
   そのシナリオは xfail にせず止めて報告する

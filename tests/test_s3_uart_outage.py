@@ -3,9 +3,13 @@
 作品01 は既定（25℃）。断の長さは P2 の決定（論点2-3）で 3秒から離した2通り：
   短い断 1.5秒：mcu-c-01 は offline にならない（第7章：HEARTBEAT が3秒途絶えたら offline）
   長い断 15秒 ：3秒＋余裕で offline（bridged_by）。作品01 は10秒で手動指定を解除して UPSTREAM_LOST を送る
-                （作品01 FR-14）が、その EVENT は断の間に送るので線の上で失われる。回復後は online に戻り、
-                UPSTREAM_RESTORED（code 8）が届く。作品01 の設計書は LOST を送り直すと定めていないので、
-                MQTT で確かめるのは RESTORED だけ（P2 論点2-1。LOST の扱いは v0.2.6 の候補）
+                （作品01 FR-14）が、その EVENT は断の間に送るので線の上で失われる
+回復（v0.2.6 第7章「変換の決め事（v0.2.6）」）：
+  #54：作品01 は上位の HEARTBEAT が戻ったら UPSTREAM_LOST を新しいフレーム（EVENT の次の seq、その時点の uptime_ms）で
+       送り直してから UPSTREAM_RESTORED を送る。MQTT でも LOST → RESTORED の順で1件ずつ届く
+  #56：作品03 は最初の有効なフレームで GET_STATUS を出し、受けた STATE で online（bridged_by）→ DEVICE_ONLINE。
+       STATE までは offline のままだが、同じ起動なので TELEMETRY・EVENT は普段どおり変換する。
+       上限は、最初のフレームまで HEARTBEAT の周期（1秒）＋ GET_STATUS の再送を含めた最長8秒
 断の最中の request：
   断の1秒後（offline の前）：2秒×3回の再送（第4章）を使い切って failed（reason は作品03 #22 の target_offline）
   断の6秒後（offline の後）：指令を作らず rejected（target_offline。作品03 #22）
@@ -47,6 +51,10 @@ UPSTREAM_LOST_AFTER_MS = 10_000  # 第7章・作品01 FR-14：10秒途絶えた�
 CMD_RETRY_INTERVAL_S = 2.0  # 第4章：ACK まで2秒
 CMD_RETRIES = 3  # 第4章：同じ cmd_ref で最大3回
 MARGIN_S = 1.5
+HEARTBEAT_S = 1.0  # 第7章：HEARTBEAT は双方向1秒周期
+GET_STATUS_LONGEST_S = 8.0  # v0.2.6 #56：STATE が返れば最長8秒で online
+RECOVERY_LIMIT_S = HEARTBEAT_S + GET_STATUS_LONGEST_S + MARGIN_S
+UART_OP_GET_STATUS = 0x10  # 第7章 op
 
 
 def mcu(records: list[Record], kind: str) -> list[Record]:
@@ -115,10 +123,13 @@ def test_long_outage_offline_lost_and_restored(running: Running, broker: Any) ->
     connected = running.system.relay.connect()
     end = float(connected["mono"])
     online = wait_record(
-        running, lambda rs: states(after(rs, end), UART_DEVICE, "online"), 10, "回復後の mcu-c-01 の online"
+        running, lambda rs: states(after(rs, end), UART_DEVICE, "online"), RECOVERY_LIMIT_S, "回復後の mcu-c-01 の online"
+    )
+    device_online = wait_record(
+        running, lambda rs: gw_device_events(after(rs, end), "DEVICE_ONLINE", UART_DEVICE), 5, "DEVICE_ONLINE"
     )
     restored = wait_record(
-        running, lambda rs: events(after(rs, end), UART_DEVICE, "UPSTREAM_RESTORED"), 10, "UPSTREAM_RESTORED"
+        running, lambda rs: events(after(rs, end), UART_DEVICE, "UPSTREAM_RESTORED"), RECOVERY_LIMIT_S, "UPSTREAM_RESTORED"
     )
 
     # ---- offline：断の始まりから3秒＋余裕のうちに、bridged_by 付きで（第7章 v0.2.1、第5章）
@@ -130,22 +141,37 @@ def test_long_outage_offline_lost_and_restored(running: Running, broker: Any) ->
     assert online.message and offline.message and online.message["boot_id"] == offline.message["boot_id"]
     assert online.payload.get("bridged_by") == GATEWAY
     assert restored.payload["severity"] == "info", restored.to_json()
-    assert gw_device_events(after(running.observer.records, end), "DEVICE_ONLINE", UART_DEVICE)
+    # #56：online の state のあとに DEVICE_ONLINE。最初の有効なフレームのあと GET_STATUS で STATE を求めた
+    assert online.index < device_online.index, (online.to_json(), device_online.to_json())
+    get_status = [e for e in relay_log(running) if e["event"] == "frame" and e.get("type") == "CMD"
+                  and e.get("op") == UART_OP_GET_STATUS and end <= e["mono"] <= online.received_mono]
+    assert get_status and all(e["status"] == "relayed" for e in get_status), get_status
+    # #56：STATE を待つ間も同じ起動の telemetry は変換する（online より前に届いた分を数える）
+    before_online = [r for r in mcu(after(running.observer.records, end), "telemetry") if r.index < online.index]
+    assert all(r.message and r.message["boot_id"] == online.message["boot_id"] for r in before_online)
 
     # ---- 作品01：最後の HEARTBEAT から10秒で手動指定を解除し UPSTREAM_LOST（FR-14）。LOST は線の上で失われる
     rows = running.system.jsonl(LOG)
     lost = [r for r in rows if r.get("kind") == "tx" and r.get("type") == "EVENT"
             and int(r["fields"]["code"]) == UART_EVENT_UPSTREAM_LOST]
-    assert len(lost) == 1, lost
+    assert len(lost) == 2, lost  # 断の間の1件と、回復時に送り直した1件（#54）
     last_hb = max(r["t_ms"] for r in rows if r.get("kind") == "rx" and r.get("type") == "HEARTBEAT"
                   and r["t_ms"] < lost[0]["t_ms"])
     lost_after_ms = lost[0]["t_ms"] - last_hb
     assert UPSTREAM_LOST_AFTER_MS <= lost_after_ms <= UPSTREAM_LOST_AFTER_MS + 200, lost_after_ms
     fan_after = [r for r in rows if r.get("kind") == "fan" and r["t_ms"] >= lost[0]["t_ms"] - 50]
     assert fan_after and fan_after[0]["pm"] == 0, fan_after[:3]  # 25℃ の NORMAL の自律制御は 0（作品01 README）
-    assert not events(running.observer.records, UART_DEVICE, "UPSTREAM_LOST"), "UPSTREAM_LOST が MQTT に届いた"
-    dropped_lost = [e for e in relay_log(running) if e["event"] == "frame" and e.get("code") == UART_EVENT_UPSTREAM_LOST]
-    assert [e["status"] for e in dropped_lost] == ["dropped"], dropped_lost
+    lost_frames = [e for e in relay_log(running) if e["event"] == "frame" and e.get("code") == UART_EVENT_UPSTREAM_LOST]
+    assert [e["status"] for e in lost_frames] == ["dropped", "relayed"], lost_frames
+    # #54：送り直した LOST は新しいフレーム（EVENT の次の seq、その時点の uptime_ms）
+    assert lost[1]["seq"] == lost[0]["seq"] + 1 and lost[1]["t_ms"] > lost[0]["t_ms"], lost
+    # MQTT：回復後に LOST（warning）→ RESTORED の順に1件ずつ。seq は作品01 の EVENT の seq（第7章 seq）
+    mqtt_lost = events(running.observer.records, UART_DEVICE, "UPSTREAM_LOST")
+    assert len(mqtt_lost) == 1 and mqtt_lost[0].received_mono >= end, [r.to_json() for r in mqtt_lost]
+    assert mqtt_lost[0].payload["severity"] == "warning", mqtt_lost[0].to_json()
+    assert mqtt_lost[0].index < restored.index, (mqtt_lost[0].to_json(), restored.to_json())
+    assert int(mqtt_lost[0].message["seq"]) == lost[1]["seq"], (mqtt_lost[0].to_json(), lost[1])
+    assert int(restored.message["seq"]) == lost[1]["seq"] + 1, restored.to_json()
 
     # ---- 断の最中の request（第4章、作品03 #22）
     statuses = [a.payload["status"] for a in failed]
@@ -169,6 +195,10 @@ def test_long_outage_offline_lost_and_restored(running: Running, broker: Any) ->
         "seconds": round(end - start, 2),
         "offline_after_s": round(offline_after, 2),
         "online_after_reconnect_s": round(online.received_mono - end, 2),
+        "device_online_after_reconnect_s": round(device_online.received_mono - end, 2),
+        "get_status_frames": len(get_status),
+        "telemetry_before_online": len(before_online),
+        "lost_seqs": [lost[0]["seq"], lost[1]["seq"]],
         "upstream_lost_after_last_heartbeat_ms": lost_after_ms,
         "cmd_retry_intervals_s": intervals,
         "request_during_cut": statuses,

@@ -13,14 +13,15 @@ SIGKILL：
 SIGTERM：
   - gw-01 が自分で offline の state を出して終わる。起動し直すと BOOT の reset_reason は software
     （作品03 詳細設計：正常停止の印あり → software、platform_reason clean_shutdown_marker）
-mcu-c-01 の online への戻り（open-questions #5 に関わる）：
-  - 第7章「STATE待ち」：起動直後は新しい STATE を受けるまで TELEMETRY・EVENT・ACK を変換せずに捨てる。起動直後に
-    STATE を求めるかは仕様に書いていないので、上限は作品01 の定期 STATE（60秒）から取り、どう戻ったか
-    （GET_STATUS で求めたのか、定期の STATE か）と時間を記録する
+mcu-c-01 の online への戻り（v0.2.6 #56）：
+  - 起動直後は新しい STATE を受けるまで TELEMETRY・EVENT・ACK を変換せずに捨てる（第7章「STATE待ち」）。作品01 から
+    最初のフレームを受けたら GET_STATUS で STATE を求める。上限は HEARTBEAT の周期（1秒）＋最長8秒。時間を記録する
   - 作品01 は上位の HEARTBEAT が10秒途絶えたら UPSTREAM_LOST（作品01 FR-14）。すぐ起動し直すので途絶は10秒未満の
     はずで、そのときは UPSTREAM_LOST を送らない。実際の途絶の長さを記録する
-確かめていない形：gw-01 の再起動の前に指令（CMD）がある場合。作品03 は起動のたびに cmd_ref を 0 から数え直し、
-作品01 の重複の記憶（第4章：直近16件）と重なって GET_STATUS に STATE が返らない（open-questions #6。決まるまで止める）。
+再起動の前に指令がある場合（v0.2.6 #57、open-questions #6）：
+  - 作品03 は起動のたびに cmd_ref を数え直すので、前の起動の cmd_ref と重なる。重複の記憶は作品03 の1回の起動の中だけで
+    効く：gw-01 は最初の CMD（GET_STATUS）より前に HEARTBEAT を送り、作品01 はその uptime_ms が減ったのを見て記憶を消す
+  - なので GET_STATUS には STATE が返り、前の起動と同じ cmd_ref の SET_FAN_OVERRIDE も新しい指令として実行される
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import itertools
 from typing import Any
 
 from tests.conftest import Running
+from tests.support.app01 import send_request
 from tests.support.checks import (
     GATEWAY,
     UART_DEVICE,
@@ -40,6 +42,7 @@ from tests.support.checks import (
     boot_events,
     states,
     wait_boot,
+    wait_final_request_ack,
     wait_online,
     wait_record,
 )
@@ -48,9 +51,14 @@ from tests.support.observer import Record, by_kind
 LOG = "mcu-c-01.jsonl"
 LWT_TIMEOUT_S = 5.0  # SIGKILL で TCP が閉じるので Mosquitto はすぐ LWT を出す
 GW_BOOT_TIMEOUT_S = 15.0
-PERIODIC_STATE_S = 60.0  # 第7章「変換で失わない情報」：作品01 は STATE を60秒ごとにも送る
 UPSTREAM_LOST_AFTER_MS = 10_000  # 作品01 FR-14
+REQUEST_TIMEOUT_S = 10.0
 UART_OP_GET_STATUS = 0x10  # 第7章 op
+UART_OP_SET_FAN_OVERRIDE = 0x01
+HEARTBEAT_S = 1.0  # 第7章：HEARTBEAT は双方向1秒周期
+GET_STATUS_LONGEST_S = 8.0  # v0.2.6 #56：STATE が返れば最長8秒で online
+MARGIN_S = 1.5
+RECOVERY_LIMIT_S = HEARTBEAT_S + GET_STATUS_LONGEST_S + MARGIN_S
 
 
 def mcu_live(records: list[Record]) -> list[Record]:
@@ -78,8 +86,10 @@ def restart_gw(running: Running, signal: str) -> dict[str, Any]:
     )
     mcu_online = wait_record(
         running, lambda rs: states(after(rs, stopped), UART_DEVICE, "online"),
-        PERIODIC_STATE_S + 5, "gw-01 を起動し直したあとの mcu-c-01 の online",
+        GW_BOOT_TIMEOUT_S + RECOVERY_LIMIT_S, "gw-01 を起動し直したあとの mcu-c-01 の online",
     )
+    # 上限は gw-01 が UART を開いてから（proc.sh の start は uart_link_up まで待つ）HEARTBEAT の周期＋最長8秒（#56）
+    assert mcu_online.received_mono - started <= RECOVERY_LIMIT_S, mcu_online.received_mono - started
     running.report.setdefault("windows", []).append([stopped, mcu_online.received_mono])
     return {
         "stopped": stopped, "started": started, "offline": offline, "online": online, "boot": boot,
@@ -146,6 +156,63 @@ def test_sigterm_boot_software(running: Running) -> None:
         "offline_after_term_s": round(r["offline"].received_mono - r["stopped"], 2),
         "gw_boot_detail": r["boot"].payload.get("detail"),
         **ret,
+    }
+
+
+def manual_fan(running: Running, broker: Any, level: int) -> list[Record]:
+    request_id = send_request(
+        broker,
+        {"kind": "manual", "target": UART_DEVICE, "op": "set_actuator",
+         "args": {"id": "fan_main", "level": level}, "lease_s": 60},
+    )
+    return wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
+
+
+def uart_cmds(running: Running) -> list[dict[str, Any]]:
+    return [row for row in running.system.jsonl(LOG) if row.get("kind") == "rx" and row.get("type") == "CMD"]
+
+
+def test_command_before_restart_is_not_mistaken_for_duplicate(running: Running, broker: Any) -> None:
+    """v0.2.6 #57：gw-01 の再起動の前の指令と cmd_ref が重なっても、起動し直した gw-01 の指令は新しい指令として実行される。"""
+    wait_online(running, UART_DEVICE)
+    for level in (400, 500):
+        acks = manual_fan(running, broker, level)
+        assert acks[-1].payload["status"] == "done", [a.to_json() for a in acks]
+    before = uart_cmds(running)
+    old_refs = {int(row["fields"]["cmd_ref"]) for row in before}
+    last_old_t = before[-1]["t_ms"]
+    r = restart_gw(running, "TERM")
+    check_gw_boot(running, r, "software", "clean_shutdown_marker")
+    acks = manual_fan(running, broker, 700)
+
+    rows = [row for row in running.system.jsonl(LOG) if row["t_ms"] > last_old_t]
+    new_cmds = [row for row in rows if row.get("kind") == "rx" and row.get("type") == "CMD"]
+    # gw-01 は最初の CMD より前に HEARTBEAT を送り、その uptime_ms は前の起動の最後の値より小さい（#57）
+    first_cmd = new_cmds[0]
+    hb = [row for row in running.system.jsonl(LOG) if row.get("kind") == "rx" and row.get("type") == "HEARTBEAT"]
+    old_hb = [h for h in hb if h["t_ms"] <= last_old_t]
+    new_hb = [h for h in hb if last_old_t < h["t_ms"] <= first_cmd["t_ms"]]
+    restarted_hb = [h for h in new_hb if h["fields"]["uptime_ms"] < old_hb[-1]["fields"]["uptime_ms"]]
+    assert restarted_hb, (old_hb[-1:], new_hb[:5], first_cmd)
+    # 最初の CMD は GET_STATUS。前の起動と同じ cmd_ref でも、作品01 は ACK（done）のあと STATE を返す
+    assert int(first_cmd["fields"]["op"]) == UART_OP_GET_STATUS, first_cmd
+    assert int(first_cmd["fields"]["cmd_ref"]) in old_refs, (first_cmd, old_refs)
+    after_cmd = [row for row in rows if row.get("kind") == "tx" and row["t_ms"] >= first_cmd["t_ms"]]
+    assert [row["type"] for row in after_cmd[:2]] in (["ACK", "STATE"], ["STATE", "ACK"]), after_cmd[:3]
+    # 起動し直したあとの SET_FAN_OVERRIDE も、前の起動と同じ cmd_ref で実行される（applied 700、ファンが 700）
+    fan_cmds = [row for row in new_cmds if int(row["fields"]["op"]) == UART_OP_SET_FAN_OVERRIDE]
+    assert len(fan_cmds) == 1 and int(fan_cmds[0]["fields"]["cmd_ref"]) in old_refs, (fan_cmds, old_refs)
+    assert acks[-1].payload["status"] == "done", [a.to_json() for a in acks]
+    cmd_acks = [a for a in by_kind(running.observer.records, UART_DEVICE, "cmd/ack")
+                if a.payload.get("cmd_id") == acks[-1].payload.get("cmd_id")]
+    assert cmd_acks and cmd_acks[-1].payload.get("applied") == {"level": 700}, [a.to_json() for a in cmd_acks]
+    fan = [row for row in running.system.jsonl(LOG) if row.get("kind") == "fan" and row["t_ms"] >= fan_cmds[0]["t_ms"]]
+    assert fan and fan[0]["pm"] == 700, fan[:3]
+    running.report["command_before_restart"] = {
+        "old_cmd_refs": sorted(old_refs),
+        "first_cmd_after_restart": first_cmd["fields"],
+        "fan_cmd_ref_after_restart": fan_cmds[0]["fields"]["cmd_ref"],
+        "mcu_online_after_gw_start_s": round(r["mcu_online"].received_mono - r["started"], 2),
     }
 
 

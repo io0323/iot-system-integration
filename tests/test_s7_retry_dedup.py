@@ -4,15 +4,19 @@
 短い停止は 3秒（再送の窓 2秒×4＝8秒より短く、LWT より十分短い）、長い停止は 20秒（LWT より長い）。中間の長さは使わない。
 - 短い停止：作品03 は ack が来ないので同じ cmd_id で2秒ごとに再送する（第4章 区間ごとの約束）。SIGCONT のあと作品02 は
   1回だけ実行し、重複には前回と同じ payload の ack を新しいエンベロープで返す（第4章、作品02 #28）。request/ack の done は1回
-- 長い停止：再送を使い切って failed（reason target_offline、v0.2.6 #55）、COMMAND_FAILED（detail.reason timeout、作品03 #25）。
+- 長い停止：cmd には expires_at＝最初の送信＋10秒が付き、再送も同じ cmd_id・同じ expires_at（v0.2.7 #60、第4章「指令の期限と、
+  失敗と返したあとの実行」）。再送を使い切っても、作品03 が failed（reason target_offline、v0.2.6 #55）を返すのは
+  expires_at＋2秒＝最初の送信＋12秒を過ぎてから（#60）。COMMAND_FAILED（detail.reason timeout、作品03 #25）。
   LWT で offline（第2章）、作品03 は DEVICE_OFFLINE。offline の間の request は指令を作らず rejected（target_offline。作品03 #22）。
   SIGCONT のあと作品02 はつなぎ直して online、DEVICE_ONLINE
-- 長い停止のあと、溜まっていた指令が遅れて実行されるかは open-questions #8（未決）。ここでは合否にせず記録する
+- 長い停止のあと、ソケットに溜まっていた cmd は expires_at を過ぎて届くので、作品02 は実行せず rejected（expired）を返す
+  （第3章、v0.2.7 #60。open-questions #8）。led_grow は 500 にならない
 """
 
 from __future__ import annotations
 
 import itertools
+from datetime import datetime
 from typing import Any
 
 from tests.conftest import Running
@@ -48,6 +52,18 @@ RETRIES = 3
 TELEMETRY_PERIOD_S = 1.0
 MARGIN_S = 1.5
 LOG = "mcu-cpp-01.jsonl"
+CMD_EXPIRES_AFTER_S = 10.0  # 第4章 v0.2.7 #60：最初の送信＋10秒（再送の最大時間8秒＋余裕2秒）
+CMD_TIMED_OUT_AFTER_S = 12.0  # 同：expires_at＋2秒
+OBSERVER_JITTER_S = 0.1  # 観測者の受信時刻のゆらぎ（作品03 の送信時刻はエンベロープの ts で厳密に比べる）
+
+
+def iso(value: str) -> datetime:
+    return datetime.fromisoformat(value)  # Python 3.11 以降は末尾の Z を読める
+
+
+def ts(record: Record) -> datetime:
+    assert record.message
+    return iso(str(record.message["ts"]))
 
 
 def request_cmds(records: list[Record], request_id: str) -> list[Record]:
@@ -108,8 +124,8 @@ def test_long_stop_fails_goes_offline_and_recovers(running: Running, broker: Any
     wait_online(running, MQTT_DEVICE)
     stopped = running.system.signal(MQTT_DEVICE, "STOP")
     request_id = send_request(broker, manual("led_grow", 500, 60))
-    # 再送を使い切って failed（target_offline）
-    acks = wait_final_request_ack(running, request_id, (1 + RETRIES) * RETRY_S + 5)
+    # 再送を使い切っても、failed（target_offline）は最初の送信＋12秒を過ぎてから
+    acks = wait_final_request_ack(running, request_id, CMD_TIMED_OUT_AFTER_S + 5)
     assert [a.payload["status"] for a in acks] == ["accepted", "failed"], [a.to_json() for a in acks]
     assert acks[-1].payload["reason"] == "target_offline", acks[-1].to_json()
     cmd_id = acks[-1].payload["cmd_id"]
@@ -117,6 +133,17 @@ def test_long_stop_fails_goes_offline_and_recovers(running: Running, broker: Any
     assert len(cmds) == 1 + RETRIES and {c.payload["cmd_id"] for c in cmds} == {cmd_id}, [c.to_json() for c in cmds]
     intervals = [round(b.received_mono - a.received_mono, 2) for a, b in itertools.pairwise(cmds)]
     assert all(abs(i - RETRY_S) <= 0.3 for i in intervals), intervals
+    # expires_at：最初の送信＋10秒、再送も同じ値（#60）
+    expires = {c.payload.get("expires_at") for c in cmds}
+    assert len(expires) == 1 and None not in expires, [c.to_json() for c in cmds]
+    expires_after = (iso(str(cmds[0].payload["expires_at"])) - ts(cmds[0])).total_seconds()
+    assert abs(expires_after - CMD_EXPIRES_AFTER_S) <= 0.1, expires_after
+    # failed は最初の送信から12秒より前に来ない（作品03 の時計ではエンベロープの ts、観測者の時計では受信時刻）
+    failed_after_ts = (ts(acks[-1]) - ts(cmds[0])).total_seconds()
+    failed_after_mono = acks[-1].received_mono - cmds[0].received_mono
+    assert failed_after_ts >= CMD_TIMED_OUT_AFTER_S, failed_after_ts
+    assert failed_after_mono >= CMD_TIMED_OUT_AFTER_S - OBSERVER_JITTER_S, failed_after_mono
+    assert failed_after_mono <= CMD_TIMED_OUT_AFTER_S + MARGIN_S, failed_after_mono
     failed = [e for e in events(running.observer.records, GATEWAY, "COMMAND_FAILED")
               if e.payload["detail"].get("cmd_id") == cmd_id]
     assert failed and failed[0].payload["detail"]["reason"] == "timeout", failed
@@ -137,18 +164,28 @@ def test_long_stop_fails_goes_offline_and_recovers(running: Running, broker: Any
     resumed = running.system.signal(MQTT_DEVICE, "CONT")
     online = wait_record(running, lambda rs: states(after(rs, resumed), MQTT_DEVICE, "online"), 10, "つなぎ直した online")
     wait_record(running, lambda rs: gw_device_events(after(rs, resumed), "DEVICE_ONLINE", MQTT_DEVICE), 3, "DEVICE_ONLINE")
-    # 遅れて実行されたか（open-questions #8。合否にしない）
+    # 溜まっていた cmd は expires_at を過ぎて届くので実行されない：rejected（expired）（第3章、#60）
     wait_until_mono(running, online.received_mono + TELEMETRY_PERIOD_S + MARGIN_S, "つなぎ直したあとの telemetry")
     executed = work02_acks(running, cmd_id)
-    led = actuator_levels(after(running.observer.records, online.received_mono), MQTT_DEVICE, "led_grow")
+    assert executed, "作品02 のログに溜まっていた cmd の ack がない（SIGCONT のあと処理していない）"
+    assert all((row["payload"]["status"], row["payload"].get("reason")) == ("rejected", "expired") for row in executed), executed
+    observed_acks = cmd_acks(running.observer.records, MQTT_DEVICE, cmd_id)
+    assert all((a.payload["status"], a.payload.get("reason")) == ("rejected", "expired") for a in observed_acks), [
+        a.to_json() for a in observed_acks]
+    led = actuator_levels(after(running.observer.records, resumed), MQTT_DEVICE, "led_grow")
+    assert led and all(lv != 500 for _, lv, _ in led), sorted({(lv, o) for _, lv, o in led})
     running.report["long_stop"] = {
         "retry_intervals_s": intervals,
+        "expires_at_after_first_send_s": round(expires_after, 3),
+        "failed_after_first_send_s": {"gw_ts": round(failed_after_ts, 3), "observed": round(failed_after_mono, 2)},
         "lwt_after_stop_s": round(lwt_after, 2),
         "request_after_offline": [a.payload for a in rejected],
         "online_after_cont_s": round(online.received_mono - resumed, 2),
-        "late_execution_open_question_8": {
-            "work02_acks": [{"duplicate": row["duplicate"], "applied": row["payload"].get("applied")} for row in executed],
-            "led_grow_after_reconnect": [(lv, o) for _, lv, o in led[:2]],
+        "buffered_cmds_after_cont": {
+            "work02_acks": [{"duplicate": row["duplicate"], "status": row["payload"]["status"],
+                             "reason": row["payload"].get("reason")} for row in executed],
+            "observed_cmd_acks": len(observed_acks),
+            "led_grow_after_cont": sorted({(lv, o) for _, lv, o in led}),
         },
     }
 

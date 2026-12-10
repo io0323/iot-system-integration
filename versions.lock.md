@@ -4,14 +4,15 @@
 
 | submodule | 作品 | device_id | タグ | コミット |
 |---|---|---|---|---|
-| `external/iot-common-spec` | 共通仕様 | — | v0.2.6 | `fdd582fa698141ea025d757f494340d6e201c2a4` |
+| `external/iot-common-spec` | 共通仕様 | — | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
 | `external/iot-thermal-guard-stm32` | 作品01 | mcu-c-01 | v0.2.1 | `47eeb515f5731767857985931812083e262e2d7a` |
-| `external/iot-modular-node-esp32` | 作品02 | mcu-cpp-01 | v0.1.3 | `1f6771c74677110e5c5c969931f76f42ae5e3c4e` |
-| `external/iot-control-hub-rpi` | 作品03 | gw-01 | v0.9.4 | `6c3650efac1d963d0c5528ab119a99e865b74a40` |
+| `external/iot-modular-node-esp32` | 作品02 | mcu-cpp-01 | v0.1.4 | `2f9589ffa6e55ff4e4df8cce85d8a707bdfec140` |
+| `external/iot-control-hub-rpi` | 作品03 | gw-01 | v0.9.5 | `d05cd244334d1634986afcf6bd7fe4369f44f030` |
 
 - 作品03 は v0.9.3 で gw-01 が自分の BOOT を出すようになった（findings F1 の修正、作品03 PR #11。v0.9.2 では S1 の gw-01 の BOOT が不合格だった）
 - 作品01 v0.2.1・作品02 v0.1.3 は、自身の submodule でも共通仕様 v0.2.6 を取り込んでいる。作品03 v0.9.4 は v0.2.6 #56（UART デバイスを STATE で online に戻す）の修正版
-- 作品03 のビルドは `-DFETCHCONTENT_SOURCE_DIR_IOTSPEC=external/iot-common-spec` で、この表の v0.2.6 を使う
+- 作品02 v0.1.4・作品03 v0.9.5 は共通仕様 v0.2.7 への追随版。作品03 v0.9.5 は MQTT のデバイスへの cmd に expires_at（最初の送信＋10秒）を付け、TIMED_OUT を最初の送信＋12秒にした（v0.2.7 #60）。作品02 は製品のコードを変えていない（過ぎた cmd を rejected（expired）で弾く動きはもとからある）。作品01 は v0.2.7 の影響がない（#63）ので v0.2.1 のまま
+- 作品03 のビルドは `-DFETCHCONTENT_SOURCE_DIR_IOTSPEC=external/iot-common-spec` で、この表の v0.2.7 を使う
 
 ## 結果
 
@@ -28,3 +29,4 @@
 | 2026-12-06 | P2 | S1〜S4b と中継の単体テスト（共通仕様 v0.2.6・01 v0.2.1・02 v0.1.3・03 v0.9.4） | **合格 37/37 を3回**（3分49秒・3分52秒・3分49秒。S1 約122秒、S2 約62秒、S3 約22秒、S4 約14秒、S4b 約8秒）。S3 の長い断は #54（LOST の送り直し）と #56（GET_STATUS → STATE で online → DEVICE_ONLINE、つないでから 0.1〜0.2秒）まで自動で確かめた |
 | 2026-12-10 | P3 | S1〜S8 と中継の単体テスト（共通仕様 v0.2.6・01 v0.2.1・02 v0.1.3・03 v0.9.4） | **合格 58/58 を3回**（6分13秒・6分14秒・6分15秒。ビルドを含めた全体で 6分18秒〜6分23秒）。S5 のリースは ack から 9.9秒で戻る。S7 の LWT は止めてから 15.1〜15.7秒。S8 の led_grow は online から (a) 約1秒・(b) 約3秒で 700・auto に戻る |
 | 2026-12-10 | P3 | 止めているもの | S6 の request のリースを app-01 が送り直して保つ形（OQ #7）、S7 の再送切れのあとの遅れた実行（OQ #8。3回とも led_grow 500・manual で実行された。合否にせず report に記録）。どちらも v0.2.7 で決める |
+| 2026-12-10 | P3 | S1〜S8 と中継の単体テスト（共通仕様 v0.2.7・01 v0.2.1・02 v0.1.4・03 v0.9.5） | 1・2回目は **合格 59/59**（6分34秒・6分35秒）。3回目は 58/59：S7 の長い停止で failed の request/ack が作品03 の時刻で最初の送信から 11.995秒（12秒より 5 ms 早い）に出て不合格（findings F2）。S6 の #59（要求元の送り直し）と S7 の #60（溜まっていた cmd は rejected（expired）で実行されない）は3回とも合格。ただしこの3回は、作品02 の中の submodule（共通仕様）が v0.1.4 の固定（v0.2.7）でなく v0.2.6 のままだった（`git submodule update --recursive` の漏れ）。直したあと S7 の長い停止を6回流し、6回とも合格（12.004〜12.010秒）。3回通しはやり直す |

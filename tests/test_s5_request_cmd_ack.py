@@ -7,7 +7,7 @@
   state の actuators は min・max・max_on_s だけで、出力の値は載らない（第3章 state。P3 決定事項2）
 - 同じ request_id で送り直すと、作品03 は重複として現在の状態を返す（第4章：request_id を1時間記憶）。指令は1回だけ
 - request のリースは期限で切れる：作品02 は受信時刻＋lease_s ちょうどで下位（ここでは既定値）に戻る（第4章 リース）。
-  request のリースの更新は open-questions #7（未決）なので、送り直しによる更新はここでは確かめない
+  要求元が新しい request_id で送り直して更新する形（v0.2.7 #59）は S6 で確かめる
 - max_on_s を超える lease_s の pump の指令は、ack に limited: true と applied（第4章 リース「安全制約が常に優先」、
   契約テスト limited_applied）。すぐ release する
 """

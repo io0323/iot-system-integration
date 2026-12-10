@@ -13,11 +13,15 @@
   owner interlock（第4章 優先度・リース、作品02 #20・#21）
 - 土壌水分センサーの故障中の pump の指令は rejected（unsafe）（作品02 #23）。request/ack は failed（デバイスの reason。
   作品03 open-questions #22）
+- request から作ったリースは要求元が更新する（第4章 リース、v0.2.7 #59）：app-01 が lease_s/3（3秒）ごとに新しい request_id で
+  送り直すと、作品03 はそれぞれを新しい cmd_id の cmd にし、led_grow は最初のリースの期限を越えて 400・manual のまま。
+  送り直しをやめると、作品03 は更新せず、最後の指令の受信から lease_s で既定値（0・none）に戻る
 """
 
 from __future__ import annotations
 
 import itertools
+import time
 from typing import Any
 
 from tests.conftest import Running
@@ -60,6 +64,8 @@ FAN_REQUEST_AT = 8  # 高温インターロックの間
 SCHEDULE_AT = 14  # ルールの保持の間
 MANUAL_AT = 17
 MANUAL_LEASE_S = 4
+RENEW_REQUESTS = 4  # 0・3・6・9秒に送る：最初のリースの期限（9秒）を越えて保つ
+RENEW_LEVEL = 400
 PUMP_AT = 31  # 土壌水分センサーの故障の間（soil の周期 10秒で fault が載ったあと）
 
 
@@ -205,6 +211,55 @@ def test_rule_clear_sends_release(running: Running) -> None:
     later = [c for c in rule_cmds(after(running.observer.records, release.received_mono + 0.01))]
     assert not later, [c.to_json() for c in later]  # 解除のあとは送り直さない
     running.report["release"] = {"after_humidity_off_s": round(release.received_mono - off, 2)}
+
+
+def test_requester_renews_request_lease(running: Running, broker: Any) -> None:
+    """app-01 が新しい request_id で lease_s/3 ごとに送り直して値を保ち、やめると期限で戻る（第4章 リース、#59）。
+    ルールを外したあと（led_grow は 0・none）に行う。"""
+    sent: list[tuple[str, float]] = []
+    base = time.monotonic()
+    for i in range(RENEW_REQUESTS):
+        wait_until_mono(running, base + i * RENEW_S, f"{i + 1} 回目の送り直し")
+        sent.append((send_request(broker, {
+            "kind": "manual", "target": MQTT_DEVICE, "op": "set_actuator",
+            "args": {"id": "led_grow", "level": RENEW_LEVEL}, "lease_s": LEASE_S}), time.monotonic()))
+    results = []
+    for request_id, _ in sent:
+        acks = wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
+        assert [a.payload["status"] for a in acks] == ["accepted", "done"], [a.to_json() for a in acks]
+        cmds = [c for c in cmds_to(running.observer.records, MQTT_DEVICE, "led_grow")
+                if (c.payload.get("origin") or {}).get("ref") == request_id]
+        assert len(cmds) == 1 and cmds[0].payload["cmd_id"] == acks[-1].payload["cmd_id"], [c.to_json() for c in cmds]
+        assert cmds[0].payload["lease_s"] == LEASE_S and cmds[0].payload["priority"] == "manual", cmds[0].to_json()
+        ack = wait_record(running, lambda rs, c=cmds[0]: cmd_acks(rs, MQTT_DEVICE, c.payload["cmd_id"]), 5, "cmd/ack")
+        assert ack.payload["status"] == "done" and ack.payload["applied"] == {"level": RENEW_LEVEL}, ack.to_json()
+        results.append((request_id, cmds[0], ack))
+    assert len({r for r, _, _ in results}) == len({c.payload["cmd_id"] for _, c, _ in results}) == RENEW_REQUESTS
+    first_ack, last_cmd, last_ack = results[0][2], results[-1][1], results[-1][2]
+    # 送り直している間は、最初のリースの期限（first_ack＋9秒）を越えても 400・manual のまま
+    back = wait_record(
+        running,
+        lambda rs: [r for r, lv, o in actuator_levels(after(rs, last_ack.received_mono), MQTT_DEVICE, "led_grow")
+                    if o != "manual"],
+        LEASE_S + TELEMETRY_PERIOD_S + MARGIN_S + 5, "送り直しをやめたあと期限で戻る",
+    )
+    held = [(lv, o) for r, lv, o in actuator_levels(running.observer.records, MQTT_DEVICE, "led_grow")
+            if first_ack.received_mono + TELEMETRY_PERIOD_S + 0.1 <= r.received_mono < last_ack.received_mono + LEASE_S - 0.2]
+    assert held and set(held) == {(RENEW_LEVEL, "manual")}, sorted(set(held))
+    assert last_ack.received_mono - first_ack.received_mono >= (RENEW_REQUESTS - 1) * RENEW_S - 0.5  # 期限を越えて保った
+    # やめたら：作品03 は更新せず（led_grow の cmd は出ない）、最後の指令の受信から lease_s で既定値に戻る
+    expired_after = back.received_mono - last_ack.received_mono
+    assert LEASE_S - 0.2 <= expired_after <= LEASE_S + TELEMETRY_PERIOD_S + MARGIN_S, expired_after
+    level, owner = next((lv, o) for r, lv, o in actuator_levels([back], MQTT_DEVICE, "led_grow"))
+    assert (level, owner) == (0, "none"), (level, owner)
+    later = cmds_to(after(running.observer.records, last_cmd.received_mono + 0.01), MQTT_DEVICE, "led_grow")
+    assert not [c for c in later if c.received_mono <= back.received_mono], [c.to_json() for c in later]
+    running.report["requester_renewal"] = {
+        "requests": RENEW_REQUESTS,
+        "send_intervals_s": [round(b[1] - a[1], 2) for a, b in itertools.pairwise(sent)],
+        "held_until_after_first_ack_s": round(back.received_mono - first_ack.received_mono, 2),
+        "expired_after_last_ack_s": round(expired_after, 2),
+    }
 
 
 def test_common_checks(running: Running) -> None:

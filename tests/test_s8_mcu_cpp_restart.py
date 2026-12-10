@@ -10,8 +10,8 @@
   reset_reason は MCU_CPP_01_RESET_REASON（作品02 README）：(a) power_on、(b) watchdog。seq は新しい boot_id で数え直す（第3章 seq）
 - 作品03 は DEVICE_OFFLINE → DEVICE_ONLINE
 - 作品02 は起動時に全出力を 0 から始める（作品02 基本設計「起動直後は全アクチュエーター停止から始める」）。
-  再起動の前の manual のリースは戻らない：fan_main は 0・none（request のリースの更新は要求した側の仕事。open-questions #7、
-  v0.2.7 で決める見込みで、今の作品の動きのまま期待値にする。2026-12-09 io）
+  再起動の前の manual のリースは戻らない：fan_main は 0・none（request のリースの更新は要求元の仕事で、
+  作品03 は更新しない。第4章 リース、v0.2.7 #59）
 - ルールの保持（hold）は作品03 の更新（lease_s/3＝3秒ごと、新しい cmd_id。第4章 リース）で戻る：led_grow は 700・auto
   （上限は online から次の更新までの3秒＋telemetry の周期＋余裕）。作品02 が offline の間に作品03 が更新を送るかは記録だけする
 """

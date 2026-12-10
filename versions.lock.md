@@ -14,6 +14,28 @@
 - 作品02 v0.1.4・作品03 v0.9.5 は共通仕様 v0.2.7 への追随版。作品03 v0.9.5 は MQTT のデバイスへの cmd に expires_at（最初の送信＋10秒）を付け、TIMED_OUT を最初の送信＋12秒にした（v0.2.7 #60）。作品02 は製品のコードを変えていない（過ぎた cmd を rejected（expired）で弾く動きはもとからある）。作品01 は v0.2.7 の影響がない（#63）ので v0.2.1 のまま
 - 作品03 のビルドは `-DFETCHCONTENT_SOURCE_DIR_IOTSPEC=external/iot-common-spec` で、この表の v0.2.7 を使う
 
+## 実際の固定（作品の中の submodule を含む）
+
+`scripts/submodules.sh lock` が `git submodule status --recursive` から書き出す。`scripts/test.sh` は最初に
+`scripts/submodules.sh check` で、この表と上の表が実際の submodule と一致するかを確かめ、違えば止める。
+作品ごとに中の共通仕様の版が違うのは正常（そろえることは強制しない）。submodule の更新は `scripts/submodules.sh update`
+（`git submodule update --init --recursive`）で行う。
+
+<!-- submodules:begin（scripts/submodules.sh lock が書く。手で直さない） -->
+| パス | 入れ物 | タグ | コミット |
+|---|---|---|---|
+| `external/iot-common-spec` | （このリポジトリ） | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
+| `external/iot-control-hub-rpi` | （このリポジトリ） | v0.9.5 | `d05cd244334d1634986afcf6bd7fe4369f44f030` |
+| `external/iot-modular-node-esp32` | （このリポジトリ） | v0.1.4 | `2f9589ffa6e55ff4e4df8cce85d8a707bdfec140` |
+| `external/iot-modular-node-esp32/external/iot-common-spec` | iot-modular-node-esp32 | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
+| `external/iot-thermal-guard-stm32` | （このリポジトリ） | v0.2.1 | `47eeb515f5731767857985931812083e262e2d7a` |
+| `external/iot-thermal-guard-stm32/external/iot-common-spec` | iot-thermal-guard-stm32 | v0.2.6 | `fdd582fa698141ea025d757f494340d6e201c2a4` |
+| `external/iot-thermal-guard-stm32/third_party/cmsis_core` | iot-thermal-guard-stm32 | v5.9.0_20250520 | `b7487de1303e2eb77c402432e368691e9dcfb5f0` |
+| `external/iot-thermal-guard-stm32/third_party/cmsis_device_f4` | iot-thermal-guard-stm32 | v2.6.12 | `8c79dcf2f1d866d139a5d66240083ae6194b6dd1` |
+| `external/iot-thermal-guard-stm32/third_party/stm32f4xx_hal_driver` | iot-thermal-guard-stm32 | v1.8.6 | `6ef30cf0ef6cc29ad518f37b9e6de89b6b815f90` |
+| `external/iot-thermal-guard-stm32/third_party/unity` | iot-thermal-guard-stm32 | v2.7.0 | `b6763fbd9cedfacaa89e2ad9fd00d615a234e355` |
+<!-- submodules:end -->
+
 ## 結果
 
 | 日付 | フェーズ | シナリオ | 結果 |

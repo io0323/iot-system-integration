@@ -37,16 +37,27 @@ MAX_ON_S = 30  # profiles/mcu-cpp-01.yaml の pump max_on_s、作品02 #17
 TELEMETRY_PERIOD_S = 1.0
 MARGIN_S = 1.0
 HUMID_AUX_ON, HUMID_AUX_OFF = 3, 45
-MCU_CPP_01_ARGS = ["--sim", f"humidity_aux=85@{HUMID_AUX_ON}", "--sim", f"humidity_aux=40@{HUMID_AUX_OFF}"]
+MCU_CPP_01_ARGS = [
+    "--sim",
+    f"humidity_aux=85@{HUMID_AUX_ON}",
+    "--sim",
+    f"humidity_aux=40@{HUMID_AUX_OFF}",
+]
 RULE_FIRE_TIMEOUT_S = 10.0
 
 
 def pump_cmds(records: list[Record]) -> list[Record]:
-    return [c for c in cmds_to(records, MQTT_DEVICE, "pump") if (c.payload.get("origin") or {}).get("ref") == RULE]
+    return [
+        c
+        for c in cmds_to(records, MQTT_DEVICE, "pump")
+        if (c.payload.get("origin") or {}).get("ref") == RULE
+    ]
 
 
 def first_ack(running: Running, cmd: Record) -> Record:
-    return wait_record(running, lambda rs: cmd_acks(rs, MQTT_DEVICE, cmd.payload["cmd_id"]), 5, "pump の cmd/ack")
+    return wait_record(
+        running, lambda rs: cmd_acks(rs, MQTT_DEVICE, cmd.payload["cmd_id"]), 5, "pump の cmd/ack"
+    )
 
 
 def test_safety_stops_pump_while_lease_is_renewed(running: Running) -> None:
@@ -58,20 +69,32 @@ def test_safety_stops_pump_while_lease_is_renewed(running: Running) -> None:
     # 30秒の連続運転で止まる（INTERLOCK_ACTIVE）。それまでは 1000・auto
     active = wait_record(
         running,
-        lambda rs: [e for e in events(after(rs, ack.received_mono), MQTT_DEVICE, "INTERLOCK_ACTIVE")
-                    if e.payload.get("detail") == {"id": "pump", "rule": "max_on_s"}],
-        MAX_ON_S + MARGIN_S + 2, "ポンプの INTERLOCK_ACTIVE",
+        lambda rs: [
+            e
+            for e in events(after(rs, ack.received_mono), MQTT_DEVICE, "INTERLOCK_ACTIVE")
+            if e.payload.get("detail") == {"id": "pump", "rule": "max_on_s"}
+        ],
+        MAX_ON_S + MARGIN_S + 2,
+        "ポンプの INTERLOCK_ACTIVE",
     )
     stop_after = active.received_mono - ack.received_mono
     assert MAX_ON_S - 0.5 <= stop_after <= MAX_ON_S + MARGIN_S, stop_after
     running_levels = actuator_levels(
-        [r for r in after(running.observer.records, ack.received_mono + TELEMETRY_PERIOD_S + 0.1)
-         if r.received_mono < active.received_mono - 0.1],
-        MQTT_DEVICE, "pump",
+        [
+            r
+            for r in after(running.observer.records, ack.received_mono + TELEMETRY_PERIOD_S + 0.1)
+            if r.received_mono < active.received_mono - 0.1
+        ],
+        MQTT_DEVICE,
+        "pump",
     )
-    assert running_levels and all((lv, o) == (1000, "auto") for _, lv, o in running_levels), running_levels[-3:]
+    assert running_levels and all((lv, o) == (1000, "auto") for _, lv, o in running_levels), (
+        running_levels[-3:]
+    )
     # 止めたあとも作品03 は更新を続ける（リースはまだ残っている）
-    wait_until_mono(running, active.received_mono + 3 * (LEASE_S / 3) + 0.5, "止めたあとの更新を3回見る")
+    wait_until_mono(
+        running, active.received_mono + 3 * (LEASE_S / 3) + 0.5, "止めたあとの更新を3回見る"
+    )
     renewals = pump_cmds(after(running.observer.records, active.received_mono))
     assert len(renewals) >= 2, [c.to_json() for c in renewals]
     # 更新の ack は丸めて done・limited・applied 0。出力は 0・interlock のまま
@@ -79,8 +102,11 @@ def test_safety_stops_pump_while_lease_is_renewed(running: Running) -> None:
         a = first_ack(running, c)
         assert a.payload["status"] == "done" and a.payload["limited"] is True, a.to_json()
         assert a.payload["applied"] == {"level": 0}, a.to_json()
-    stopped = actuator_levels(after(running.observer.records, active.received_mono + TELEMETRY_PERIOD_S + 0.1),
-                              MQTT_DEVICE, "pump")
+    stopped = actuator_levels(
+        after(running.observer.records, active.received_mono + TELEMETRY_PERIOD_S + 0.1),
+        MQTT_DEVICE,
+        "pump",
+    )
     assert stopped and all((lv, o) == (0, "interlock") for _, lv, o in stopped), stopped[-3:]
     running.report["pump"] = {
         "stop_after_first_ack_s": round(stop_after, 2),
@@ -92,12 +118,21 @@ def test_safety_stops_pump_while_lease_is_renewed(running: Running) -> None:
 def test_rule_clear_releases_pump(running: Running) -> None:
     cleared = wait_record(
         running,
-        lambda rs: [e for e in events(rs, GATEWAY, "RULE_CLEARED") if e.payload["detail"]["rule_id"] == RULE],
-        HUMID_AUX_OFF + 10, "ポンプのルールの RULE_CLEARED",
+        lambda rs: [
+            e for e in events(rs, GATEWAY, "RULE_CLEARED") if e.payload["detail"]["rule_id"] == RULE
+        ],
+        HUMID_AUX_OFF + 10,
+        "ポンプのルールの RULE_CLEARED",
     )
     release = wait_record(
-        running, lambda rs: [c for c in pump_cmds(after(rs, cleared.received_mono - 0.1)) if c.payload["op"] == "release"],
-        3, "pump の release",
+        running,
+        lambda rs: [
+            c
+            for c in pump_cmds(after(rs, cleared.received_mono - 0.1))
+            if c.payload["op"] == "release"
+        ],
+        3,
+        "pump の release",
     )
     ack = first_ack(running, release)
     assert ack.payload["status"] == "done", ack.to_json()
@@ -108,6 +143,7 @@ def test_rule_clear_releases_pump(running: Running) -> None:
 def test_common_checks(running: Running) -> None:
     assert_schema_and_topics(running.observer.records)
     gaps = assert_no_duplicates_and_increasing(running.observer.records)
-    assert not {k: v for k, v in gaps.items() if k.startswith((MQTT_DEVICE + "/", GATEWAY + "/"))}, gaps
+    assert not {
+        k: v for k, v in gaps.items() if k.startswith((MQTT_DEVICE + "/", GATEWAY + "/"))
+    }, gaps
     assert not acl_denials(running.system.mosquitto_log())
-

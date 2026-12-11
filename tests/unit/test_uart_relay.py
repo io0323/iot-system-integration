@@ -54,14 +54,24 @@ def relay(tmp_path: Path) -> Iterator[Relay]:
     paths = {name: tmp_path / name for name in ("mcu", "gw", "ctl.sock", "relay.jsonl")}
     process = subprocess.Popen(
         [
-            sys.executable, "-m", "tests.support.uart_relay",
-            "--mcu", str(paths["mcu"]), "--gw", str(paths["gw"]),
-            "--control", str(paths["ctl.sock"]), "--log", str(paths["relay.jsonl"]),
+            sys.executable,
+            "-m",
+            "tests.support.uart_relay",
+            "--mcu",
+            str(paths["mcu"]),
+            "--gw",
+            str(paths["gw"]),
+            "--control",
+            str(paths["ctl.sock"]),
+            "--log",
+            str(paths["relay.jsonl"]),
         ],
         cwd=ROOT,
     )
     _wait(lambda: paths["ctl.sock"].exists(), "中継の起動")
-    yield Relay(process, paths["mcu"], paths["gw"], paths["relay.jsonl"], RelayControl(paths["ctl.sock"]))
+    yield Relay(
+        process, paths["mcu"], paths["gw"], paths["relay.jsonl"], RelayControl(paths["ctl.sock"])
+    )
     process.terminate()
     process.wait(timeout=5)
 
@@ -125,8 +135,10 @@ def test_cut_drops_both_directions_and_logs_the_switch(relay: Relay) -> None:
     os.write(mcu, b"\x11" * 10)
     os.write(gw, b"\x22" * 7)
     _wait(
-        lambda: relay.control.stats()["counters"]["mcu_to_gw"]["dropped_bytes"] == 10
-        and relay.control.stats()["counters"]["gw_to_mcu"]["dropped_bytes"] == 7,
+        lambda: (
+            relay.control.stats()["counters"]["mcu_to_gw"]["dropped_bytes"] == 10
+            and relay.control.stats()["counters"]["gw_to_mcu"]["dropped_bytes"] == 7
+        ),
         "切っている間のバイトを両方向とも捨てて数える",
     )
     _nothing_arrives(gw)
@@ -167,7 +179,9 @@ def test_frames_are_classified_and_cut_mid_frame_is_partial(relay: Relay) -> Non
     mcu, gw = _open(relay.mcu), _open(relay.gw)
     _opened(relay, "mcu")
     _opened(relay, "gw")
-    whole = encode_frame(Telemetry(seq=1, uptime_ms=1000, temp_c100=2500, quality=0, state=1, fan_pm=0))
+    whole = encode_frame(
+        Telemetry(seq=1, uptime_ms=1000, temp_c100=2500, quality=0, state=1, fan_pm=0)
+    )
     os.write(mcu, whole)
     _read_until(gw, len(whole))
     split = encode_frame(Heartbeat(seq=2, uptime_ms=2000))
@@ -175,7 +189,9 @@ def test_frames_are_classified_and_cut_mid_frame_is_partial(relay: Relay) -> Non
     _read_until(gw, 4)
     relay.control.cut()
     os.write(mcu, split[4:])  # 残りは切っている間に届く
-    _wait(lambda: relay.control.stats()["counters"]["mcu_to_gw"]["frames"]["partial"] == 1, "一部だけ")
+    _wait(
+        lambda: relay.control.stats()["counters"]["mcu_to_gw"]["frames"]["partial"] == 1, "一部だけ"
+    )
     relay.control.connect()
     frames = relay.control.stats()["counters"]["mcu_to_gw"]["frames"]
     assert frames == {"relayed": 1, "dropped": 0, "partial": 1}

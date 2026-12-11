@@ -55,9 +55,16 @@ HUMID_ON, HUMID_OFF = 3, 30
 HOT_ON, HOT_OFF = 3, 12
 SOIL_FAULT = (18, 45)
 MCU_CPP_01_ARGS = [
-    "--sim", f"humidity=85@{HUMID_ON}", "--sim", f"humidity=50@{HUMID_OFF}",
-    "--sim", f"temp_air=46@{HOT_ON}", "--sim", f"temp_air=25@{HOT_OFF}",
-    "--sim-fault", f"soil_moisture@{SOIL_FAULT[0]}-{SOIL_FAULT[1]}",
+    "--sim",
+    f"humidity=85@{HUMID_ON}",
+    "--sim",
+    f"humidity=50@{HUMID_OFF}",
+    "--sim",
+    f"temp_air=46@{HOT_ON}",
+    "--sim",
+    f"temp_air=25@{HOT_OFF}",
+    "--sim-fault",
+    f"soil_moisture@{SOIL_FAULT[0]}-{SOIL_FAULT[1]}",
 ]
 # テストの操作（作品02 の起動からの秒）
 FAN_REQUEST_AT = 8  # 高温インターロックの間
@@ -71,8 +78,14 @@ PUMP_AT = 31  # 土壌水分センサーの故障の間（soil の周期 10秒�
 
 def start_mono(running: Running) -> float:
     """作品02 が起動した時刻（monotonic）の近似：最初の online の state を受けた時刻（起動から数十 ms）。"""
-    found = [r for r in running.observer.records if r.topic_device == MQTT_DEVICE and r.topic_kind == "state"
-             and not r.retain and r.payload.get("status") == "online"]
+    found = [
+        r
+        for r in running.observer.records
+        if r.topic_device == MQTT_DEVICE
+        and r.topic_kind == "state"
+        and not r.retain
+        and r.payload.get("status") == "online"
+    ]
     assert found, "mcu-cpp-01 の online の state がない"
     return found[0].received_mono
 
@@ -84,12 +97,23 @@ def at(running: Running, seconds: float) -> float:
 
 
 def rule_cmds(records: list[Record]) -> list[Record]:
-    return [c for c in cmds_to(records, MQTT_DEVICE, "led_grow") if (c.payload.get("origin") or {}).get("ref") == RULE]
+    return [
+        c
+        for c in cmds_to(records, MQTT_DEVICE, "led_grow")
+        if (c.payload.get("origin") or {}).get("ref") == RULE
+    ]
 
 
-def request(level: int, target: str = "led_grow", kind: str = "manual", lease_s: int = LEASE_S) -> dict[str, Any]:
-    spec: dict[str, Any] = {"kind": kind, "target": MQTT_DEVICE, "op": "set_actuator",
-                            "args": {"id": target, "level": level}, "lease_s": lease_s}
+def request(
+    level: int, target: str = "led_grow", kind: str = "manual", lease_s: int = LEASE_S
+) -> dict[str, Any]:
+    spec: dict[str, Any] = {
+        "kind": kind,
+        "target": MQTT_DEVICE,
+        "op": "set_actuator",
+        "args": {"id": target, "level": level},
+        "lease_s": lease_s,
+    }
     if kind == "schedule":
         spec["schedule_id"] = 1
     return spec
@@ -98,18 +122,31 @@ def request(level: int, target: str = "led_grow", kind: str = "manual", lease_s:
 def test_interlock_beats_manual_request(running: Running, broker: Any) -> None:
     wait_online(running, MQTT_DEVICE)
     at(running, FAN_REQUEST_AT)
-    active = [e for e in events(running.observer.records, MQTT_DEVICE, "INTERLOCK_ACTIVE")
-              if e.payload.get("detail") == {"id": "fan_main", "rule": "temp_high"}]
+    active = [
+        e
+        for e in events(running.observer.records, MQTT_DEVICE, "INTERLOCK_ACTIVE")
+        if e.payload.get("detail") == {"id": "fan_main", "rule": "temp_high"}
+    ]
     assert active, "高温のインターロックが効いていない（INTERLOCK_ACTIVE がない）"
     request_id = send_request(broker, request(300, target="fan_main"))
     acks = wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
     assert acks[-1].payload["status"] == "done", [a.to_json() for a in acks]
-    ack = wait_record(running, lambda rs: cmd_acks(rs, MQTT_DEVICE, acks[-1].payload["cmd_id"]), 5, "fan の cmd/ack")
-    assert ack.payload["limited"] is True and ack.payload["applied"] == {"level": 1000}, ack.to_json()
+    ack = wait_record(
+        running,
+        lambda rs: cmd_acks(rs, MQTT_DEVICE, acks[-1].payload["cmd_id"]),
+        5,
+        "fan の cmd/ack",
+    )
+    assert ack.payload["limited"] is True and ack.payload["applied"] == {"level": 1000}, (
+        ack.to_json()
+    )
     fan = wait_record(
         running,
-        lambda rs: [r for r, lv, o in actuator_levels(after(rs, ack.received_mono), MQTT_DEVICE, "fan_main")],
-        TELEMETRY_PERIOD_S + MARGIN_S, "fan_main の telemetry",
+        lambda rs: [
+            r for r, lv, o in actuator_levels(after(rs, ack.received_mono), MQTT_DEVICE, "fan_main")
+        ],
+        TELEMETRY_PERIOD_S + MARGIN_S,
+        "fan_main の telemetry",
     )
     level = next((lv, o) for r, lv, o in actuator_levels([fan], MQTT_DEVICE, "fan_main"))
     assert level == (1000, "interlock"), level
@@ -118,22 +155,40 @@ def test_interlock_beats_manual_request(running: Running, broker: Any) -> None:
 
 def test_rule_hold_renews_every_third_of_lease(running: Running) -> None:
     at(running, SCHEDULE_AT - 0.5)
-    fired = [e for e in events(running.observer.records, GATEWAY, "RULE_FIRED") if e.payload["detail"]["rule_id"] == RULE]
+    fired = [
+        e
+        for e in events(running.observer.records, GATEWAY, "RULE_FIRED")
+        if e.payload["detail"]["rule_id"] == RULE
+    ]
     assert len(fired) == 1, [e.to_json() for e in fired]
     cmds = rule_cmds(running.observer.records)
     assert len(cmds) >= 3, [c.to_json() for c in cmds]
     assert len({c.payload["cmd_id"] for c in cmds}) == len(cmds), "更新の cmd_id が同じ"
-    assert all(c.payload["op"] == "set_actuator" and c.payload["args"] == {"id": "led_grow", "level": 700}
-               and c.payload["priority"] == "auto" and c.payload["lease_s"] == LEASE_S for c in cmds), cmds
+    assert all(
+        c.payload["op"] == "set_actuator"
+        and c.payload["args"] == {"id": "led_grow", "level": 700}
+        and c.payload["priority"] == "auto"
+        and c.payload["lease_s"] == LEASE_S
+        for c in cmds
+    ), cmds
     intervals = [round(b.received_mono - a.received_mono, 2) for a, b in itertools.pairwise(cmds)]
     assert all(abs(i - RENEW_S) <= 0.3 for i in intervals), intervals
     for c in cmds:
         ack = cmd_acks(running.observer.records, MQTT_DEVICE, c.payload["cmd_id"])
-        assert ack and ack[0].payload["status"] == "done" and ack[0].payload["applied"] == {"level": 700}, ack
+        assert (
+            ack
+            and ack[0].payload["status"] == "done"
+            and ack[0].payload["applied"] == {"level": 700}
+        ), ack
     # 更新が続く間は 700・auto のまま
-    held = actuator_levels(after(running.observer.records, cmds[0].received_mono + TELEMETRY_PERIOD_S + 0.1),
-                           MQTT_DEVICE, "led_grow")
-    assert held and all((lv, o) == (700, "auto") for _, lv, o in held), [(lv, o) for _, lv, o in held]
+    held = actuator_levels(
+        after(running.observer.records, cmds[0].received_mono + TELEMETRY_PERIOD_S + 0.1),
+        MQTT_DEVICE,
+        "led_grow",
+    )
+    assert held and all((lv, o) == (700, "auto") for _, lv, o in held), [
+        (lv, o) for _, lv, o in held
+    ]
     running.report["renew_intervals_s"] = intervals
 
 
@@ -143,36 +198,62 @@ def test_lower_priority_request_does_not_override(running: Running, broker: Any)
     acks = wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
     assert [a.payload["status"] for a in acks] == ["rejected"], [a.to_json() for a in acks]
     assert acks[0].payload["reason"] == "lower_priority", acks[0].to_json()
-    assert not [c for c in cmds_to(running.observer.records, MQTT_DEVICE)
-                if (c.payload.get("origin") or {}).get("ref") == request_id]
+    assert not [
+        c
+        for c in cmds_to(running.observer.records, MQTT_DEVICE)
+        if (c.payload.get("origin") or {}).get("ref") == request_id
+    ]
     running.report["schedule_ack"] = acks[0].payload
 
 
-def test_higher_priority_request_overrides_then_rule_takes_over(running: Running, broker: Any) -> None:
+def test_higher_priority_request_overrides_then_rule_takes_over(
+    running: Running, broker: Any
+) -> None:
     at(running, MANUAL_AT)
     request_id = send_request(broker, request(200, lease_s=MANUAL_LEASE_S))
     acks = wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
     assert acks[-1].payload["status"] == "done", [a.to_json() for a in acks]
-    ack = wait_record(running, lambda rs: cmd_acks(rs, MQTT_DEVICE, acks[-1].payload["cmd_id"]), 5, "manual の cmd/ack")
+    ack = wait_record(
+        running,
+        lambda rs: cmd_acks(rs, MQTT_DEVICE, acks[-1].payload["cmd_id"]),
+        5,
+        "manual の cmd/ack",
+    )
     wait_record(
         running,
-        lambda rs: [r for r, lv, o in actuator_levels(after(rs, ack.received_mono), MQTT_DEVICE, "led_grow")
-                    if (lv, o) == (200, "manual")],
-        TELEMETRY_PERIOD_S + MARGIN_S, "led_grow が 200・manual",
+        lambda rs: [
+            r
+            for r, lv, o in actuator_levels(after(rs, ack.received_mono), MQTT_DEVICE, "led_grow")
+            if (lv, o) == (200, "manual")
+        ],
+        TELEMETRY_PERIOD_S + MARGIN_S,
+        "led_grow が 200・manual",
     )
     # manual の間はルールの指令を出さない（作品03 の調停：auto ＜ manual）
     takeover = wait_record(
-        running, lambda rs: rule_cmds(after(rs, ack.received_mono)), MANUAL_LEASE_S + MARGIN_S, "ルールの指令の引き継ぎ"
+        running,
+        lambda rs: rule_cmds(after(rs, ack.received_mono)),
+        MANUAL_LEASE_S + MARGIN_S,
+        "ルールの指令の引き継ぎ",
     )
     takeover_after = takeover.received_mono - ack.received_mono
     assert MANUAL_LEASE_S - 0.3 <= takeover_after <= MANUAL_LEASE_S + MARGIN_S, takeover_after
     wait_record(
         running,
-        lambda rs: [r for r, lv, o in actuator_levels(after(rs, takeover.received_mono), MQTT_DEVICE, "led_grow")
-                    if (lv, o) == (700, "auto")],
-        TELEMETRY_PERIOD_S + MARGIN_S, "led_grow が 700・auto に戻る",
+        lambda rs: [
+            r
+            for r, lv, o in actuator_levels(
+                after(rs, takeover.received_mono), MQTT_DEVICE, "led_grow"
+            )
+            if (lv, o) == (700, "auto")
+        ],
+        TELEMETRY_PERIOD_S + MARGIN_S,
+        "led_grow が 700・auto に戻る",
     )
-    running.report["takeover"] = {"after_manual_ack_s": round(takeover_after, 2), "lease_s": takeover.payload["lease_s"]}
+    running.report["takeover"] = {
+        "after_manual_ack_s": round(takeover_after, 2),
+        "lease_s": takeover.payload["lease_s"],
+    }
 
 
 def test_pump_rejected_while_soil_sensor_faulty(running: Running, broker: Any) -> None:
@@ -182,31 +263,60 @@ def test_pump_rejected_while_soil_sensor_faulty(running: Running, broker: Any) -
     cmd_id = acks[0].payload.get("cmd_id")
     ack = wait_record(running, lambda rs: cmd_acks(rs, MQTT_DEVICE, cmd_id), 5, "pump の cmd/ack")
     assert ack.payload["status"] == "rejected" and ack.payload["reason"] == "unsafe", ack.to_json()
-    assert acks[-1].payload["status"] == "failed" and acks[-1].payload["reason"] == "unsafe", [a.to_json() for a in acks]
+    assert acks[-1].payload["status"] == "failed" and acks[-1].payload["reason"] == "unsafe", [
+        a.to_json() for a in acks
+    ]
     running.report["pump_unsafe"] = {"cmd_ack": ack.payload, "request_ack": acks[-1].payload}
 
 
 def test_rule_clear_sends_release(running: Running) -> None:
     off = at(running, HUMID_OFF)
     cleared = wait_record(
-        running, lambda rs: [e for e in events(after(rs, off - 1), GATEWAY, "RULE_CLEARED")
-                             if e.payload["detail"]["rule_id"] == RULE],
-        5, "RULE_CLEARED",
+        running,
+        lambda rs: [
+            e
+            for e in events(after(rs, off - 1), GATEWAY, "RULE_CLEARED")
+            if e.payload["detail"]["rule_id"] == RULE
+        ],
+        5,
+        "RULE_CLEARED",
     )
     release = wait_record(
-        running, lambda rs: [c for c in rule_cmds(after(rs, cleared.received_mono - 0.1)) if c.payload["op"] == "release"]
-        or [c for c in cmds_to(after(rs, cleared.received_mono - 0.1), MQTT_DEVICE, "led_grow")
-            if c.payload["op"] == "release"],
-        3, "release の cmd",
+        running,
+        lambda rs: (
+            [
+                c
+                for c in rule_cmds(after(rs, cleared.received_mono - 0.1))
+                if c.payload["op"] == "release"
+            ]
+            or [
+                c
+                for c in cmds_to(after(rs, cleared.received_mono - 0.1), MQTT_DEVICE, "led_grow")
+                if c.payload["op"] == "release"
+            ]
+        ),
+        3,
+        "release の cmd",
     )
-    assert release.payload["args"] == {"id": "led_grow"} and release.payload["priority"] == "auto", release.to_json()
-    ack = wait_record(running, lambda rs: cmd_acks(rs, MQTT_DEVICE, release.payload["cmd_id"]), 5, "release の ack")
+    assert (
+        release.payload["args"] == {"id": "led_grow"} and release.payload["priority"] == "auto"
+    ), release.to_json()
+    ack = wait_record(
+        running,
+        lambda rs: cmd_acks(rs, MQTT_DEVICE, release.payload["cmd_id"]),
+        5,
+        "release の ack",
+    )
     assert ack.payload["status"] == "done", ack.to_json()
     wait_record(
         running,
-        lambda rs: [r for r, lv, o in actuator_levels(after(rs, ack.received_mono), MQTT_DEVICE, "led_grow")
-                    if (lv, o) == (0, "none")],
-        TELEMETRY_PERIOD_S + MARGIN_S, "release のあと led_grow が既定値",
+        lambda rs: [
+            r
+            for r, lv, o in actuator_levels(after(rs, ack.received_mono), MQTT_DEVICE, "led_grow")
+            if (lv, o) == (0, "none")
+        ],
+        TELEMETRY_PERIOD_S + MARGIN_S,
+        "release のあと led_grow が既定値",
     )
     later = [c for c in rule_cmds(after(running.observer.records, release.received_mono + 0.01))]
     assert not later, [c.to_json() for c in later]  # 解除のあとは送り直さない
@@ -220,40 +330,89 @@ def test_requester_renews_request_lease(running: Running, broker: Any) -> None:
     base = time.monotonic()
     for i in range(RENEW_REQUESTS):
         wait_until_mono(running, base + i * RENEW_S, f"{i + 1} 回目の送り直し")
-        sent.append((send_request(broker, {
-            "kind": "manual", "target": MQTT_DEVICE, "op": "set_actuator",
-            "args": {"id": "led_grow", "level": RENEW_LEVEL}, "lease_s": LEASE_S}), time.monotonic()))
+        sent.append(
+            (
+                send_request(
+                    broker,
+                    {
+                        "kind": "manual",
+                        "target": MQTT_DEVICE,
+                        "op": "set_actuator",
+                        "args": {"id": "led_grow", "level": RENEW_LEVEL},
+                        "lease_s": LEASE_S,
+                    },
+                ),
+                time.monotonic(),
+            )
+        )
     results = []
     for request_id, _ in sent:
         acks = wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
-        assert [a.payload["status"] for a in acks] == ["accepted", "done"], [a.to_json() for a in acks]
-        cmds = [c for c in cmds_to(running.observer.records, MQTT_DEVICE, "led_grow")
-                if (c.payload.get("origin") or {}).get("ref") == request_id]
-        assert len(cmds) == 1 and cmds[0].payload["cmd_id"] == acks[-1].payload["cmd_id"], [c.to_json() for c in cmds]
-        assert cmds[0].payload["lease_s"] == LEASE_S and cmds[0].payload["priority"] == "manual", cmds[0].to_json()
-        ack = wait_record(running, lambda rs, c=cmds[0]: cmd_acks(rs, MQTT_DEVICE, c.payload["cmd_id"]), 5, "cmd/ack")
-        assert ack.payload["status"] == "done" and ack.payload["applied"] == {"level": RENEW_LEVEL}, ack.to_json()
+        assert [a.payload["status"] for a in acks] == ["accepted", "done"], [
+            a.to_json() for a in acks
+        ]
+        cmds = [
+            c
+            for c in cmds_to(running.observer.records, MQTT_DEVICE, "led_grow")
+            if (c.payload.get("origin") or {}).get("ref") == request_id
+        ]
+        assert len(cmds) == 1 and cmds[0].payload["cmd_id"] == acks[-1].payload["cmd_id"], [
+            c.to_json() for c in cmds
+        ]
+        assert cmds[0].payload["lease_s"] == LEASE_S and cmds[0].payload["priority"] == "manual", (
+            cmds[0].to_json()
+        )
+        ack = wait_record(
+            running,
+            lambda rs, c=cmds[0]: cmd_acks(rs, MQTT_DEVICE, c.payload["cmd_id"]),
+            5,
+            "cmd/ack",
+        )
+        assert ack.payload["status"] == "done" and ack.payload["applied"] == {
+            "level": RENEW_LEVEL
+        }, ack.to_json()
         results.append((request_id, cmds[0], ack))
-    assert len({r for r, _, _ in results}) == len({c.payload["cmd_id"] for _, c, _ in results}) == RENEW_REQUESTS
+    assert (
+        len({r for r, _, _ in results})
+        == len({c.payload["cmd_id"] for _, c, _ in results})
+        == RENEW_REQUESTS
+    )
     first_ack, last_cmd, last_ack = results[0][2], results[-1][1], results[-1][2]
     # 送り直している間は、最初のリースの期限（first_ack＋9秒）を越えても 400・manual のまま
     back = wait_record(
         running,
-        lambda rs: [r for r, lv, o in actuator_levels(after(rs, last_ack.received_mono), MQTT_DEVICE, "led_grow")
-                    if o != "manual"],
-        LEASE_S + TELEMETRY_PERIOD_S + MARGIN_S + 5, "送り直しをやめたあと期限で戻る",
+        lambda rs: [
+            r
+            for r, lv, o in actuator_levels(
+                after(rs, last_ack.received_mono), MQTT_DEVICE, "led_grow"
+            )
+            if o != "manual"
+        ],
+        LEASE_S + TELEMETRY_PERIOD_S + MARGIN_S + 5,
+        "送り直しをやめたあと期限で戻る",
     )
-    held = [(lv, o) for r, lv, o in actuator_levels(running.observer.records, MQTT_DEVICE, "led_grow")
-            if first_ack.received_mono + TELEMETRY_PERIOD_S + 0.1 <= r.received_mono < last_ack.received_mono + LEASE_S - 0.2]
+    held = [
+        (lv, o)
+        for r, lv, o in actuator_levels(running.observer.records, MQTT_DEVICE, "led_grow")
+        if first_ack.received_mono + TELEMETRY_PERIOD_S + 0.1
+        <= r.received_mono
+        < last_ack.received_mono + LEASE_S - 0.2
+    ]
     assert held and set(held) == {(RENEW_LEVEL, "manual")}, sorted(set(held))
-    assert last_ack.received_mono - first_ack.received_mono >= (RENEW_REQUESTS - 1) * RENEW_S - 0.5  # 期限を越えて保った
+    assert (
+        last_ack.received_mono - first_ack.received_mono >= (RENEW_REQUESTS - 1) * RENEW_S - 0.5
+    )  # 期限を越えて保った
     # やめたら：作品03 は更新せず（led_grow の cmd は出ない）、最後の指令の受信から lease_s で既定値に戻る
     expired_after = back.received_mono - last_ack.received_mono
     assert LEASE_S - 0.2 <= expired_after <= LEASE_S + TELEMETRY_PERIOD_S + MARGIN_S, expired_after
     level, owner = next((lv, o) for r, lv, o in actuator_levels([back], MQTT_DEVICE, "led_grow"))
     assert (level, owner) == (0, "none"), (level, owner)
-    later = cmds_to(after(running.observer.records, last_cmd.received_mono + 0.01), MQTT_DEVICE, "led_grow")
-    assert not [c for c in later if c.received_mono <= back.received_mono], [c.to_json() for c in later]
+    later = cmds_to(
+        after(running.observer.records, last_cmd.received_mono + 0.01), MQTT_DEVICE, "led_grow"
+    )
+    assert not [c for c in later if c.received_mono <= back.received_mono], [
+        c.to_json() for c in later
+    ]
     running.report["requester_renewal"] = {
         "requests": RENEW_REQUESTS,
         "send_intervals_s": [round(b[1] - a[1], 2) for a, b in itertools.pairwise(sent)],
@@ -265,5 +424,7 @@ def test_requester_renews_request_lease(running: Running, broker: Any) -> None:
 def test_common_checks(running: Running) -> None:
     assert_schema_and_topics(running.observer.records)
     gaps = assert_no_duplicates_and_increasing(running.observer.records)
-    assert not {k: v for k, v in gaps.items() if k.startswith((MQTT_DEVICE + "/", GATEWAY + "/"))}, gaps
+    assert not {
+        k: v for k, v in gaps.items() if k.startswith((MQTT_DEVICE + "/", GATEWAY + "/"))
+    }, gaps
     assert not acl_denials(running.system.mosquitto_log())

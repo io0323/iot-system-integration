@@ -35,10 +35,25 @@ KIND_OF_SCHEMA = {
     "iot.v1.request_ack": "request/ack",
 }
 # 第7章「値の対応表」
-UART_RESET_REASON = {0: "unknown", 1: "power_on", 2: "pin", 3: "watchdog", 4: "software", 5: "brownout", 6: "low_power"}
+UART_RESET_REASON = {
+    0: "unknown",
+    1: "power_on",
+    2: "pin",
+    3: "watchdog",
+    4: "software",
+    5: "brownout",
+    6: "low_power",
+}
 UART_EVENT_CODE = {
-    1: "BOOT", 2: "STATE_CHANGED", 3: "THRESHOLD_EXCEEDED", 4: "THRESHOLD_CLEARED", 5: "SENSOR_FAULT",
-    6: "SENSOR_RECOVERED", 7: "UPSTREAM_LOST", 8: "UPSTREAM_RESTORED", 9: "INTERLOCK_ACTIVE",
+    1: "BOOT",
+    2: "STATE_CHANGED",
+    3: "THRESHOLD_EXCEEDED",
+    4: "THRESHOLD_CLEARED",
+    5: "SENSOR_FAULT",
+    6: "SENSOR_RECOVERED",
+    7: "UPSTREAM_LOST",
+    8: "UPSTREAM_RESTORED",
+    9: "INTERLOCK_ACTIVE",
     10: "INTERLOCK_RELEASED",
 }
 UART_SEVERITY = {0: "info", 1: "warning", 2: "critical"}
@@ -95,14 +110,20 @@ def gw_device_events(records: list[Record], code: str, device_id: str) -> list[R
 
 
 def request_acks(records: list[Record], request_id: str) -> list[Record]:
-    return [r for r in by_kind(live(records), APP, "request/ack") if r.payload.get("request_id") == request_id]
+    return [
+        r
+        for r in by_kind(live(records), APP, "request/ack")
+        if r.payload.get("request_id") == request_id
+    ]
 
 
 def after(records: list[Record], mono: float) -> list[Record]:
     return [r for r in records if r.received_mono >= mono]
 
 
-def actuator_levels(records: list[Record], device_id: str, actuator: str) -> list[tuple[Record, int, str | None]]:
+def actuator_levels(
+    records: list[Record], device_id: str, actuator: str
+) -> list[tuple[Record, int, str | None]]:
     """device_id の telemetry に載った actuator の (記録, level, owner)（第3章 telemetry の actuators[]、v0.2.1）。"""
     found: list[tuple[Record, int, str | None]] = []
     for r in by_kind(live(records), device_id, "telemetry"):
@@ -122,13 +143,17 @@ def cmds_to(records: list[Record], device_id: str, actuator: str | None = None) 
 
 
 def cmd_acks(records: list[Record], device_id: str, cmd_id: str) -> list[Record]:
-    return [r for r in by_kind(live(records), device_id, "cmd/ack") if r.payload.get("cmd_id") == cmd_id]
+    return [
+        r for r in by_kind(live(records), device_id, "cmd/ack") if r.payload.get("cmd_id") == cmd_id
+    ]
 
 
 # ---------------------------------------------------------------- 条件待ち
 def wait_online(running: Running, device_id: str) -> Record:
     record: Record = running.observer.wait_for(
-        lambda rs: online_state(rs, device_id), ONLINE_TIMEOUT_S, f"{device_id} の state が online になる"
+        lambda rs: online_state(rs, device_id),
+        ONLINE_TIMEOUT_S,
+        f"{device_id} の state が online になる",
     )
     return record
 
@@ -149,7 +174,9 @@ def wait_record(
 
 def wait_until_mono(running: Running, mono: float, what: str) -> None:
     """観測を続けたまま、指定の時刻（monotonic）まで待つ（観測の窓を閉じるための待ち）。"""
-    running.observer.wait_for(lambda _rs: time.monotonic() >= mono, mono - time.monotonic() + 5, what)
+    running.observer.wait_for(
+        lambda _rs: time.monotonic() >= mono, mono - time.monotonic() + 5, what
+    )
 
 
 def wait_final_request_ack(running: Running, request_id: str, timeout: float) -> list[Record]:
@@ -157,14 +184,22 @@ def wait_final_request_ack(running: Running, request_id: str, timeout: float) ->
 
     def final(rs: list[Record]) -> list[Record]:
         acks = request_acks(rs, request_id)
-        return acks if any(a.payload.get("status") in ("done", "rejected", "failed") for a in acks) else []
+        return (
+            acks
+            if any(a.payload.get("status") in ("done", "rejected", "failed") for a in acks)
+            else []
+        )
 
-    acks: list[Record] = running.observer.wait_for(final, timeout, f"request {request_id} の最終結果")
+    acks: list[Record] = running.observer.wait_for(
+        final, timeout, f"request {request_id} の最終結果"
+    )
     return acks
 
 
 # ---------------------------------------------------------------- 作品01 のログ（--log の JSON Lines）
-def uart_rows(running: Running, log_name: str, kind: str, frame_type: str | None = None) -> list[dict[str, Any]]:
+def uart_rows(
+    running: Running, log_name: str, kind: str, frame_type: str | None = None
+) -> list[dict[str, Any]]:
     return [
         row
         for row in running.system.jsonl(log_name)
@@ -228,7 +263,9 @@ def seq_series(records: list[Record]) -> dict[tuple[str, str, str], list[int]]:
         kind = KIND_OF_SCHEMA.get(r.schema or "", "")
         if kind == "state" and r.payload.get("status") == "offline":
             continue
-        series.setdefault((str(r.device_id), str(r.message.get("boot_id")), kind), []).append(int(r.message["seq"]))
+        series.setdefault((str(r.device_id), str(r.message.get("boot_id")), kind), []).append(
+            int(r.message["seq"])
+        )
     return series
 
 
@@ -258,5 +295,6 @@ def acl_denials(lines: list[str], ignore: str | None = None) -> list[str]:
     return [
         line
         for line in lines
-        if ("Denied" in line or "not authorised" in line.lower()) and (ignore is None or ignore not in line)
+        if ("Denied" in line or "not authorised" in line.lower())
+        and (ignore is None or ignore not in line)
     ]

@@ -52,7 +52,9 @@ class Counters:
     relayed_bytes: int = 0
     dropped_bytes: int = 0  # 切っている間に捨てた
     no_peer_bytes: int = 0  # 宛先の側が閉じていて捨てた
-    frames: dict[str, int] = field(default_factory=lambda: {"relayed": 0, "dropped": 0, "partial": 0})
+    frames: dict[str, int] = field(
+        default_factory=lambda: {"relayed": 0, "dropped": 0, "partial": 0}
+    )
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -141,7 +143,9 @@ class Relay:
 
     # ---- ログ
     def log(self, event: str, **fields: Any) -> None:
-        self.log_file.write(json.dumps({**_now(), "event": event, **fields}, ensure_ascii=False) + "\n")
+        self.log_file.write(
+            json.dumps({**_now(), "event": event, **fields}, ensure_ascii=False) + "\n"
+        )
         self.log_file.flush()
 
     def snapshot(self) -> dict[str, Any]:

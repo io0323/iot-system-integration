@@ -63,7 +63,9 @@ class Record:
         return payload if isinstance(payload, dict) else {}
 
     def is_kind(self, device_id: str, kind: str) -> bool:
-        return self.topic_device == device_id and self.topic_kind == kind and self.message is not None
+        return (
+            self.topic_device == device_id and self.topic_kind == kind and self.message is not None
+        )
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -72,7 +74,9 @@ class Record:
             "topic": self.topic,
             "retain": self.retain,
             "qos": self.qos,
-            "message": self.message if self.message is not None else self.raw.decode("utf-8", "replace"),
+            "message": self.message
+            if self.message is not None
+            else self.raw.decode("utf-8", "replace"),
             "schema_errors": self.errors,
         }
 

@@ -55,26 +55,35 @@ class System:
     def start(self, name: str, **env: str) -> float:
         """1つのプロセスを起動する（proc.sh start）。起動を待ち終えた時刻（monotonic）を返す。"""
         merged = {**os.environ, **self.env, **env}
-        subprocess.run([str(ROOT / "scripts" / "proc.sh"), "start", name], check=True, env=merged, timeout=60)
+        subprocess.run(
+            [str(ROOT / "scripts" / "proc.sh"), "start", name], check=True, env=merged, timeout=60
+        )
         return time.monotonic()
 
     def stop(self, name: str, signal: str = "TERM") -> float:
         """1つのプロセスを止める（proc.sh stop）。シグナルを送る直前の時刻（monotonic）を返す。"""
         sent = time.monotonic()
-        subprocess.run([str(ROOT / "scripts" / "proc.sh"), "stop", name, signal], check=True, timeout=60)
+        subprocess.run(
+            [str(ROOT / "scripts" / "proc.sh"), "stop", name, signal], check=True, timeout=60
+        )
         return sent
 
     def signal(self, name: str, signal: str) -> float:
         """1つのプロセスにシグナル（STOP・CONT）を送るだけ（proc.sh signal）。送る直前の時刻（monotonic）を返す。"""
         sent = time.monotonic()
-        subprocess.run([str(ROOT / "scripts" / "proc.sh"), "signal", name, signal], check=True, timeout=30)
+        subprocess.run(
+            [str(ROOT / "scripts" / "proc.sh"), "signal", name, signal], check=True, timeout=30
+        )
         return sent
 
     def gwctl(self, *args: str) -> dict[str, Any]:
         """作品03 の gwctl --json（応答は {ok, result|error}）。"""
         done = subprocess.run(
             [str(GWCTL), "--socket", str(GW_SOCKET), "--json", *args],
-            capture_output=True, text=True, timeout=30, check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
         )
         assert done.stdout.strip(), f"gwctl が何も出さない: {done.stderr}"
         result: dict[str, Any] = json.loads(done.stdout)

@@ -62,11 +62,17 @@ RECOVERY_LIMIT_S = HEARTBEAT_S + GET_STATUS_LONGEST_S + MARGIN_S
 
 
 def mcu_live(records: list[Record]) -> list[Record]:
-    return [r for r in records if r.topic_device == UART_DEVICE and r.topic_kind != "cmd" and not r.retain and r.raw]
+    return [
+        r
+        for r in records
+        if r.topic_device == UART_DEVICE and r.topic_kind != "cmd" and not r.retain and r.raw
+    ]
 
 
 def gw_states(records: list[Record], status: str) -> list[Record]:
-    return [r for r in by_kind(records, GATEWAY, "state") if r.raw and r.payload.get("status") == status]
+    return [
+        r for r in by_kind(records, GATEWAY, "state") if r.raw and r.payload.get("status") == status
+    ]
 
 
 def restart_gw(running: Running, signal: str) -> dict[str, Any]:
@@ -75,25 +81,43 @@ def restart_gw(running: Running, signal: str) -> dict[str, Any]:
     last_mcu_state = states(running.observer.records, UART_DEVICE, "online")[-1]
     stopped = running.system.stop(GATEWAY, signal)
     offline = wait_record(
-        running, lambda rs: gw_states(after(rs, stopped), "offline"), LWT_TIMEOUT_S, f"gw-01 の offline（{signal}）"
+        running,
+        lambda rs: gw_states(after(rs, stopped), "offline"),
+        LWT_TIMEOUT_S,
+        f"gw-01 の offline（{signal}）",
     )
     started = running.system.start(GATEWAY)
     online = wait_record(
-        running, lambda rs: gw_states(after(rs, stopped), "online"), GW_BOOT_TIMEOUT_S, "起動し直した gw-01 の online"
+        running,
+        lambda rs: gw_states(after(rs, stopped), "online"),
+        GW_BOOT_TIMEOUT_S,
+        "起動し直した gw-01 の online",
     )
     boot = wait_record(
-        running, lambda rs: boot_events(after(rs, stopped), GATEWAY), GW_BOOT_TIMEOUT_S, "起動し直した gw-01 の BOOT"
+        running,
+        lambda rs: boot_events(after(rs, stopped), GATEWAY),
+        GW_BOOT_TIMEOUT_S,
+        "起動し直した gw-01 の BOOT",
     )
     mcu_online = wait_record(
-        running, lambda rs: states(after(rs, stopped), UART_DEVICE, "online"),
-        GW_BOOT_TIMEOUT_S + RECOVERY_LIMIT_S, "gw-01 を起動し直したあとの mcu-c-01 の online",
+        running,
+        lambda rs: states(after(rs, stopped), UART_DEVICE, "online"),
+        GW_BOOT_TIMEOUT_S + RECOVERY_LIMIT_S,
+        "gw-01 を起動し直したあとの mcu-c-01 の online",
     )
     # 上限は gw-01 が UART を開いてから（proc.sh の start は uart_link_up まで待つ）HEARTBEAT の周期＋最長8秒（#56）
-    assert mcu_online.received_mono - started <= RECOVERY_LIMIT_S, mcu_online.received_mono - started
+    assert mcu_online.received_mono - started <= RECOVERY_LIMIT_S, (
+        mcu_online.received_mono - started
+    )
     running.report.setdefault("windows", []).append([stopped, mcu_online.received_mono])
     return {
-        "stopped": stopped, "started": started, "offline": offline, "online": online, "boot": boot,
-        "mcu_online": mcu_online, "last_mcu_state": last_mcu_state,
+        "stopped": stopped,
+        "started": started,
+        "offline": offline,
+        "online": online,
+        "boot": boot,
+        "mcu_online": mcu_online,
+        "last_mcu_state": last_mcu_state,
     }
 
 
@@ -107,21 +131,33 @@ def check_gw_boot(running: Running, r: dict[str, Any], reason: str, platform_rea
     assert boot.message["boot_id"] != old_boot_id, "gw-01 の boot_id が変わっていない"
     detail = boot.payload.get("detail") or {}
     assert detail.get("reset_reason") == reason, boot.to_json()
-    assert detail.get("platform_reason") == platform_reason, boot.to_json()  # 作品03 詳細設計 第4章の表
+    assert detail.get("platform_reason") == platform_reason, (
+        boot.to_json()
+    )  # 作品03 詳細設計 第4章の表
 
 
 def mcu_return(running: Running, r: dict[str, Any]) -> dict[str, Any]:
     """mcu-c-01 がどう online に戻ったか（GET_STATUS を求めたか）と、作品01 から見た上位の途絶。"""
     stopped, started, mcu_online = r["stopped"], r["started"], r["mcu_online"]
     relay = running.system.jsonl("uart-relay.jsonl")
-    get_status = [e for e in relay if e["event"] == "frame" and e.get("type") == "CMD"
-                  and e.get("op") == UART_OP_GET_STATUS and stopped <= e["mono"] <= mcu_online.received_mono]
+    get_status = [
+        e
+        for e in relay
+        if e["event"] == "frame"
+        and e.get("type") == "CMD"
+        and e.get("op") == UART_OP_GET_STATUS
+        and stopped <= e["mono"] <= mcu_online.received_mono
+    ]
     # 作品01 のログ：受けた HEARTBEAT の間隔の最大（gw-01 が止まっていた間）
     rows = running.system.jsonl(LOG)
-    rx_hb = [row["t_ms"] for row in rows if row.get("kind") == "rx" and row.get("type") == "HEARTBEAT"]
+    rx_hb = [
+        row["t_ms"] for row in rows if row.get("kind") == "rx" and row.get("type") == "HEARTBEAT"
+    ]
     max_gap_ms = max((b - a for a, b in itertools.pairwise(rx_hb)), default=0)
     return {
-        "get_status_frames": [{k: e.get(k) for k in ("status", "cmd_ref", "mono")} for e in get_status],
+        "get_status_frames": [
+            {k: e.get(k) for k in ("status", "cmd_ref", "mono")} for e in get_status
+        ],
         "mcu_online_after_gw_start_s": round(mcu_online.received_mono - started, 2),
         "mcu_online_seq": mcu_online.message["seq"],
         "mcu_c_01_max_heartbeat_gap_ms": max_gap_ms,
@@ -134,11 +170,17 @@ def test_sigkill_lwt_then_boot_watchdog(running: Running) -> None:
     r = restart_gw(running, "KILL")
     # LWT：gw-01 の offline。mcu-c-01 の最後の state は bridged_by gw-01（受信側は状態不明として扱う。第5章）
     assert r["last_mcu_state"].payload.get("bridged_by") == GATEWAY, r["last_mcu_state"].to_json()
-    down = [x for x in mcu_live(running.observer.records) if r["stopped"] < x.received_mono < r["started"]]
+    down = [
+        x
+        for x in mcu_live(running.observer.records)
+        if r["stopped"] < x.received_mono < r["started"]
+    ]
     assert not down, [x.to_json() for x in down[:3]]  # 止まっている間 mcu-c-01 名義の電文は出ない
     check_gw_boot(running, r, "watchdog", "same_os_boot")
     ret = mcu_return(running, r)
-    assert r["mcu_online"].message["boot_id"] == r["last_mcu_state"].message["boot_id"]  # 作品01 は起動し直していない
+    assert (
+        r["mcu_online"].message["boot_id"] == r["last_mcu_state"].message["boot_id"]
+    )  # 作品01 は起動し直していない
     running.report["sigkill"] = {
         "gw_down_s": round(r["started"] - r["stopped"], 2),
         "lwt_after_kill_s": round(r["offline"].received_mono - r["stopped"], 2),
@@ -162,17 +204,28 @@ def test_sigterm_boot_software(running: Running) -> None:
 def manual_fan(running: Running, broker: Any, level: int) -> list[Record]:
     request_id = send_request(
         broker,
-        {"kind": "manual", "target": UART_DEVICE, "op": "set_actuator",
-         "args": {"id": "fan_main", "level": level}, "lease_s": 60},
+        {
+            "kind": "manual",
+            "target": UART_DEVICE,
+            "op": "set_actuator",
+            "args": {"id": "fan_main", "level": level},
+            "lease_s": 60,
+        },
     )
     return wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
 
 
 def uart_cmds(running: Running) -> list[dict[str, Any]]:
-    return [row for row in running.system.jsonl(LOG) if row.get("kind") == "rx" and row.get("type") == "CMD"]
+    return [
+        row
+        for row in running.system.jsonl(LOG)
+        if row.get("kind") == "rx" and row.get("type") == "CMD"
+    ]
 
 
-def test_command_before_restart_is_not_mistaken_for_duplicate(running: Running, broker: Any) -> None:
+def test_command_before_restart_is_not_mistaken_for_duplicate(
+    running: Running, broker: Any
+) -> None:
     """v0.2.6 #57：gw-01 の再起動の前の指令と cmd_ref が重なっても、起動し直した gw-01 の指令は新しい指令として実行される。"""
     wait_online(running, UART_DEVICE)
     for level in (400, 500):
@@ -189,24 +242,46 @@ def test_command_before_restart_is_not_mistaken_for_duplicate(running: Running, 
     new_cmds = [row for row in rows if row.get("kind") == "rx" and row.get("type") == "CMD"]
     # gw-01 は最初の CMD より前に HEARTBEAT を送り、その uptime_ms は前の起動の最後の値より小さい（#57）
     first_cmd = new_cmds[0]
-    hb = [row for row in running.system.jsonl(LOG) if row.get("kind") == "rx" and row.get("type") == "HEARTBEAT"]
+    hb = [
+        row
+        for row in running.system.jsonl(LOG)
+        if row.get("kind") == "rx" and row.get("type") == "HEARTBEAT"
+    ]
     old_hb = [h for h in hb if h["t_ms"] <= last_old_t]
     new_hb = [h for h in hb if last_old_t < h["t_ms"] <= first_cmd["t_ms"]]
-    restarted_hb = [h for h in new_hb if h["fields"]["uptime_ms"] < old_hb[-1]["fields"]["uptime_ms"]]
+    restarted_hb = [
+        h for h in new_hb if h["fields"]["uptime_ms"] < old_hb[-1]["fields"]["uptime_ms"]
+    ]
     assert restarted_hb, (old_hb[-1:], new_hb[:5], first_cmd)
     # 最初の CMD は GET_STATUS。前の起動と同じ cmd_ref でも、作品01 は ACK（done）のあと STATE を返す
     assert int(first_cmd["fields"]["op"]) == UART_OP_GET_STATUS, first_cmd
     assert int(first_cmd["fields"]["cmd_ref"]) in old_refs, (first_cmd, old_refs)
-    after_cmd = [row for row in rows if row.get("kind") == "tx" and row["t_ms"] >= first_cmd["t_ms"]]
-    assert [row["type"] for row in after_cmd[:2]] in (["ACK", "STATE"], ["STATE", "ACK"]), after_cmd[:3]
+    after_cmd = [
+        row for row in rows if row.get("kind") == "tx" and row["t_ms"] >= first_cmd["t_ms"]
+    ]
+    assert [row["type"] for row in after_cmd[:2]] in (["ACK", "STATE"], ["STATE", "ACK"]), (
+        after_cmd[:3]
+    )
     # 起動し直したあとの SET_FAN_OVERRIDE も、前の起動と同じ cmd_ref で実行される（applied 700、ファンが 700）
     fan_cmds = [row for row in new_cmds if int(row["fields"]["op"]) == UART_OP_SET_FAN_OVERRIDE]
-    assert len(fan_cmds) == 1 and int(fan_cmds[0]["fields"]["cmd_ref"]) in old_refs, (fan_cmds, old_refs)
+    assert len(fan_cmds) == 1 and int(fan_cmds[0]["fields"]["cmd_ref"]) in old_refs, (
+        fan_cmds,
+        old_refs,
+    )
     assert acks[-1].payload["status"] == "done", [a.to_json() for a in acks]
-    cmd_acks = [a for a in by_kind(running.observer.records, UART_DEVICE, "cmd/ack")
-                if a.payload.get("cmd_id") == acks[-1].payload.get("cmd_id")]
-    assert cmd_acks and cmd_acks[-1].payload.get("applied") == {"level": 700}, [a.to_json() for a in cmd_acks]
-    fan = [row for row in running.system.jsonl(LOG) if row.get("kind") == "fan" and row["t_ms"] >= fan_cmds[0]["t_ms"]]
+    cmd_acks = [
+        a
+        for a in by_kind(running.observer.records, UART_DEVICE, "cmd/ack")
+        if a.payload.get("cmd_id") == acks[-1].payload.get("cmd_id")
+    ]
+    assert cmd_acks and cmd_acks[-1].payload.get("applied") == {"level": 700}, [
+        a.to_json() for a in cmd_acks
+    ]
+    fan = [
+        row
+        for row in running.system.jsonl(LOG)
+        if row.get("kind") == "fan" and row["t_ms"] >= fan_cmds[0]["t_ms"]
+    ]
     assert fan and fan[0]["pm"] == 700, fan[:3]
     running.report["command_before_restart"] = {
         "old_cmd_refs": sorted(old_refs),
@@ -222,9 +297,18 @@ def test_mcu_c_01_kept_running_and_common_checks(running: Running) -> None:
     online に戻るまで。止まっている間と STATE待ち（第7章）で捨てたもの）の中だけ。ACL の拒否もない。"""
     rows = running.system.jsonl(LOG)
     assert len([row for row in rows if row.get("kind") == "boot"]) == 1
-    lost = [row for row in rows if row.get("kind") == "tx" and row.get("type") == "EVENT"
-            and int(row["fields"]["code"]) == UART_EVENT_UPSTREAM_LOST]
-    gaps_ms = [running.report[k]["mcu_c_01_max_heartbeat_gap_ms"] for k in ("sigkill", "sigterm") if k in running.report]
+    lost = [
+        row
+        for row in rows
+        if row.get("kind") == "tx"
+        and row.get("type") == "EVENT"
+        and int(row["fields"]["code"]) == UART_EVENT_UPSTREAM_LOST
+    ]
+    gaps_ms = [
+        running.report[k]["mcu_c_01_max_heartbeat_gap_ms"]
+        for k in ("sigkill", "sigterm")
+        if k in running.report
+    ]
     assert all(g < UPSTREAM_LOST_AFTER_MS for g in gaps_ms), gaps_ms
     assert not lost, lost
     assert_schema_and_topics(running.observer.records)
@@ -235,8 +319,11 @@ def test_mcu_c_01_kept_running_and_common_checks(running: Running) -> None:
         if not key.startswith(UART_DEVICE + "/"):
             continue
         kind = key.split("/", 2)[2]
-        seqs = [(x.received_mono, int(x.message["seq"])) for x in mcu_live(running.observer.records)
-                if x.message and x.topic_kind == kind]
+        seqs = [
+            (x.received_mono, int(x.message["seq"]))
+            for x in mcu_live(running.observer.records)
+            if x.message and x.topic_kind == kind
+        ]
         allowed: set[int] = set()
         for lo, hi in windows:
             before = max((s for t, s in seqs if t < lo), default=-1)

@@ -20,8 +20,10 @@ log "作品02（mcu-cpp-01）"
 cmake --build $BUILD_DIR/work02 --target mcu_cpp_01 -j "$JOBS"
 
 log "作品03（gw-01）"
+# 共通仕様は FETCHCONTENT_SOURCE_DIR で external/iot-common-spec（versions.lock.md の版）を使う。
+# 作品03 の IOTSPEC_REF（取りに行くタグ）はこのとき使われないので渡さない
 (cd $EXT/iot-control-hub-rpi && cmake --preset debug -B $BUILD_DIR/work03 \
-   -DIOTSPEC_REF=v0.2.5 -DFETCHCONTENT_SOURCE_DIR_IOTSPEC=$EXT/iot-common-spec >/dev/null)
+   -DFETCHCONTENT_SOURCE_DIR_IOTSPEC=$EXT/iot-common-spec >/dev/null)
 cmake --build $BUILD_DIR/work03 --target iot-gw gwctl -j "$JOBS"
 
 log "Python（uv sync）"

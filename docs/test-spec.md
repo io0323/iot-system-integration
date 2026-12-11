@@ -15,6 +15,7 @@
 | 出力の値 | telemetry の `actuators[]`（level・owner）で確かめる。state の actuators は min・max・max_on_s だけで値は載らない | 第3章 telemetry・state（v0.2.1）、P3 決定事項2 |
 | 作品03 のルール | [config/gw-01/rules.yaml](../config/gw-01/rules.yaml)：humidity ≥ 80 が2秒 → led_grow 700、humidity_aux ≥ 80 が2秒 → pump 1000（どちらも auto、hold、lease 9秒） | P3 決定事項3 |
 | gw-01 の状態ディレクトリ | `scripts/up.sh` が実行の初めに空にする。gw-01 を起動し直すシナリオ（S4b）では空にしない | P2 決定事項3 |
+| 実行環境 | 手元は Docker Compose（Mosquitto と runner、Ubuntu 24.04）。CI は GitHub Actions の ubuntu-latest で、PR と main への push のたびに同じ `scripts/test.sh` で S1〜S8 を全部流す。最初に `scripts/submodules.sh check` で versions.lock.md と submodule（中のものも含む）を照合し、違えば止める | CLAUDE.md、P4 決定事項 |
 | 待ち | 固定の sleep ではなく条件待ち（上限つき）。固定の時間で待つのは刺激そのものの長さ（断・停止の秒数）だけ | CLAUDE.md |
 
 どのシナリオでも、最後に次を確かめる：全メッセージが Schema に適合し、トピックの `{device_id}`・kind とエンベロープが合う（第1〜3章。cmd・request/ack のトピックは宛先、発信元は gw-01。第2章の表）／
@@ -60,7 +61,7 @@
 | | | 高温インターロック中の fan_main 300：cmd/ack は limited true・applied 1000、owner interlock | 第4章 優先度（interlock が最上位）、作品02 #20・#21 | 合格 |
 | | | 土壌水分センサーの故障中の pump：cmd/ack rejected（unsafe）、request/ack failed（unsafe） | 作品02 #23、作品03 open-questions #22 | 合格 |
 | | | 条件が外れたら RULE_CLEARED と release、led_grow は 0・none、そのあと更新はない | 作品03 基本設計 第6章 | 合格 |
-| | | app-01 が新しい request_id で lease_s/3（3秒）ごとに4回送り直す：作品03 はそれぞれを新しい cmd_id の cmd（manual、lease 9）にし、led_grow は最初のリースの期限を越えて 400・manual のまま。送り直しをやめると作品03 は更新せず、最後の cmd/ack から lease_s で 0・none に戻る | 第4章 リース、v0.2.7 #59、OQ #7 | 合格（約18.9秒保ち、最後の ack から約9.9秒で戻る） |
+| | | app-01 が新しい request_id で lease_s/3（3秒）ごとに4回送り直す：作品03 はそれぞれを新しい cmd_id の cmd（manual、lease 9）にし、led_grow は最初のリースの期限を越えて 400・manual のまま。送り直しをやめると作品03 は更新せず、最後の cmd/ack から lease_s で 0・none に戻る | 第4章 リース、v0.2.7 #59、OQ #7 | 合格（約18.7秒保ち、送り直しをやめて約9.5〜9.7秒で戻る。2026-12-11 の3回） |
 | S6b ポンプの安全制約 | [test_s6b_pump_safety.py](../tests/test_s6b_pump_safety.py) | ルールで pump 1000（done、limited false）→ 30秒で INTERLOCK_ACTIVE（pump、max_on_s）、出力 0・interlock | 第4章 リース（安全制約はリースより常に優先）、作品02 #17・#24 | 合格（約 30.0秒） |
 | | | 止めたあとの更新は ack が done・limited true・applied 0 で、再開しない | 作品02 #17・#20、詳細設計 第8章 | 合格 |
 | | | 条件が外れたら release（done） | 作品03 基本設計 第6章 | 合格 |

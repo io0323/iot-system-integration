@@ -78,13 +78,20 @@ def test_request_to_mcu_c_01_becomes_cmd_and_ack(running: Running, broker: Any) 
     wait_boot(running, UART_DEVICE)
     request_id = send_request(
         broker,
-        {"kind": "manual", "target": UART_DEVICE, "op": "set_actuator",
-         "args": {"id": "fan_main", "level": FAN_LEVEL}, "lease_s": LEASE_S},
+        {
+            "kind": "manual",
+            "target": UART_DEVICE,
+            "op": "set_actuator",
+            "args": {"id": "fan_main", "level": FAN_LEVEL},
+            "lease_s": LEASE_S,
+        },
     )
     acks = wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
     statuses = [a.payload["status"] for a in acks]
     assert statuses[-1] == "done", [a.to_json() for a in acks]
-    assert set(statuses) <= {"accepted", "done"} and statuses.index("done") == len(statuses) - 1, statuses
+    assert set(statuses) <= {"accepted", "done"} and statuses.index("done") == len(statuses) - 1, (
+        statuses
+    )
     cmd_id = acks[-1].payload["cmd_id"]
     assert all(a.payload.get("cmd_id") == cmd_id for a in acks), [a.to_json() for a in acks]
     # mcu-c-01 名義の cmd/ack（UART の ACK から gw-01 が作る）
@@ -101,8 +108,12 @@ def test_request_to_mcu_c_01_becomes_cmd_and_ack(running: Running, broker: Any) 
     cmds = [r for r in rx(running, "CMD") if int(r["fields"]["op"]) == UART_OP_SET_FAN_OVERRIDE]
     assert len(cmds) == 1, cmds  # 再送なし（ACK が2秒以内に返る）
     assert int(cmds[0]["fields"]["ttl_s"]) == LEASE_S, cmds
-    assert bytes.fromhex(cmds[0]["fields"]["args"]) == FAN_LEVEL.to_bytes(2, "little"), cmds  # duty_pm:u16
-    uart_acks = [r for r in tx(running, "ACK") if r["fields"]["cmd_ref"] == cmds[0]["fields"]["cmd_ref"]]
+    assert bytes.fromhex(cmds[0]["fields"]["args"]) == FAN_LEVEL.to_bytes(2, "little"), (
+        cmds
+    )  # duty_pm:u16
+    uart_acks = [
+        r for r in tx(running, "ACK") if r["fields"]["cmd_ref"] == cmds[0]["fields"]["cmd_ref"]
+    ]
     assert [UART_STATUS[int(a["fields"]["status"])] for a in uart_acks] == ["done"], uart_acks
     assert ack.message is not None and int(ack.message["seq"]) == int(uart_acks[0]["seq"])
     running.report["request"] = {"statuses": statuses, "cmd_ref": cmds[0]["fields"]["cmd_ref"]}
@@ -121,13 +132,17 @@ def test_diag_and_heartbeat_do_not_appear_on_mqtt(running: Running) -> None:
             a["fields"]["cmd_ref"] == get_diag[-1]["fields"]["cmd_ref"] for a in tx(running, "ACK")
         )
 
-    running.observer.wait_for(lambda _rs: diag_answered(), 10, "作品01 が GET_DIAG に DIAG → ACK を返す")
+    running.observer.wait_for(
+        lambda _rs: diag_answered(), 10, "作品01 が GET_DIAG に DIAG → ACK を返す"
+    )
     assert tx(running, "DIAG"), "作品01 のログに DIAG の送信がない"
     assert tx(running, "HEARTBEAT") and rx(running, "HEARTBEAT"), "HEARTBEAT の送受信がない"
     # DIAG の ACK のあと少し観測を続けても、mcu-c-01 名義の cmd/ack は増えない
     last = running.observer.records[-1].received_mono if running.observer.records else 0.0
     running.observer.wait_for(
-        lambda rs: [r for r in mcu(rs, "telemetry") if r.received_mono > last + 2], 10, "2秒以上あとの telemetry"
+        lambda rs: [r for r in mcu(rs, "telemetry") if r.received_mono > last + 2],
+        10,
+        "2秒以上あとの telemetry",
     )
     assert len(mcu(running.observer.records, "cmd/ack")) == acks_before
     kinds = {r.topic_kind for r in live(running.observer.records) if r.topic_device == UART_DEVICE}
@@ -139,7 +154,11 @@ def test_threshold_events_have_the_right_codes(running: Running) -> None:
     THRESHOLD_EXCEEDED が MQTT の event になる（第7章 v0.2.2「状態遷移とEVENT」、#41）。"""
     critical = wait_record(
         running,
-        lambda rs: [r for r in events(rs, UART_DEVICE, "THRESHOLD_EXCEEDED") if r.payload.get("severity") == "critical"],
+        lambda rs: [
+            r
+            for r in events(rs, UART_DEVICE, "THRESHOLD_EXCEEDED")
+            if r.payload.get("severity") == "critical"
+        ],
         70,
         "CRITICAL の THRESHOLD_EXCEEDED",
     )
@@ -156,7 +175,9 @@ def test_threshold_events_have_the_right_codes(running: Running) -> None:
         ("info", {"from_state": "INIT", "to_state": "NORMAL"})
     ], [e.to_json() for e in changed]
     # UART の EVENT（作品01 のログ）と MQTT の event が seq で1対1に対応し、code・severity・状態名が表どおり
-    by_seq = {int(r.message["seq"]): r for r in events(running.observer.records, UART_DEVICE) if r.message}
+    by_seq = {
+        int(r.message["seq"]): r for r in events(running.observer.records, UART_DEVICE) if r.message
+    }
     for row in tx(running, "EVENT"):
         f = row["fields"]
         record = by_seq.get(int(row["seq"]))
@@ -165,7 +186,8 @@ def test_threshold_events_have_the_right_codes(running: Running) -> None:
         assert record.payload["severity"] == UART_SEVERITY[int(f["severity"])], record.to_json()
         if int(f["code"]) != 1:  # BOOT 以外は from・to を状態名で（v0.2.1）
             assert record.payload["detail"] == {
-                "from_state": MCU_STATES[int(f["from"])], "to_state": MCU_STATES[int(f["to"])]
+                "from_state": MCU_STATES[int(f["from"])],
+                "to_state": MCU_STATES[int(f["to"])],
             }, record.to_json()
 
 
@@ -187,7 +209,10 @@ def test_periodic_state_is_reflected(running: Running) -> None:
     interval = second.received_mono - first.received_mono
     assert abs(interval - STATE_PERIOD_S) < 2, interval
     frames = tx(running, "STATE")
-    assert len(frames) >= 2 and abs(frames[1]["t_ms"] - frames[0]["t_ms"] - STATE_PERIOD_S * 1000) <= 100, frames[:2]
+    assert (
+        len(frames) >= 2
+        and abs(frames[1]["t_ms"] - frames[0]["t_ms"] - STATE_PERIOD_S * 1000) <= 100
+    ), frames[:2]
     running.report["state_interval_s"] = round(interval, 2)
 
 
@@ -211,7 +236,9 @@ def test_telemetry_values_match_the_csv(running: Running) -> None:
     assert set(checked) == {25.0, 47.0, 62.0} and all(n >= 5 for n in checked.values()), checked
     running.report["telemetry_checked"] = {str(k): v for k, v in checked.items()}
     running.report["telemetry_max_error_c"] = {str(k): round(v, 4) for k, v in worst.items()}
-    running.report["quantization_width_c"] = {str(t): round(quantization_width(t), 4) for t in (25.0, 47.0, 62.0)}
+    running.report["quantization_width_c"] = {
+        str(t): round(quantization_width(t), 4) for t in (25.0, 47.0, 62.0)
+    }
 
 
 def test_every_uart_frame_is_converted_once(running: Running) -> None:
@@ -220,17 +247,24 @@ def test_every_uart_frame_is_converted_once(running: Running) -> None:
     rows = tx(running)
     cutoff = rows[-1]["t_ms"] - 3_000  # 観測の終わり際に送られたものは、まだ届いていないことがある
     get_diag_refs = {
-        r["fields"]["cmd_ref"] for r in rx(running, "CMD") if int(r["fields"]["op"]) == UART_OP_GET_DIAG
+        r["fields"]["cmd_ref"]
+        for r in rx(running, "CMD")
+        if int(r["fields"]["op"]) == UART_OP_GET_DIAG
     }
     for frame_type, kind in UART_KIND.items():
         sent = {
             int(r["seq"])
             for r in tx(running, frame_type)
-            if r["t_ms"] <= cutoff and not (frame_type == "ACK" and r["fields"]["cmd_ref"] in get_diag_refs)
+            if r["t_ms"] <= cutoff
+            and not (frame_type == "ACK" and r["fields"]["cmd_ref"] in get_diag_refs)
         }
         seen = [int(r.message["seq"]) for r in mcu(running.observer.records, kind) if r.message]
         if kind == "state":
-            seen = [int(r.message["seq"]) for r in states(running.observer.records, UART_DEVICE, "online") if r.message]
+            seen = [
+                int(r.message["seq"])
+                for r in states(running.observer.records, UART_DEVICE, "online")
+                if r.message
+            ]
         assert len(seen) == len(set(seen)), (kind, seen)
         assert sent <= set(seen), (kind, sorted(sent - set(seen)))
         assert set(seen) <= {int(r["seq"]) for r in tx(running, frame_type)}, kind

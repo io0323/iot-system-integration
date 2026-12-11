@@ -1,0 +1,51 @@
+# 結合テスト（S1〜S8）を ubuntu-latest で流す。手元と同じ scripts/test.sh（Docker Compose の runner の中でビルドと pytest）。
+# 作品と共通仕様は public なので、submodule の取得にトークンは要らない。
+name: integration
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # 作品の中の submodule まで取る。submodules.sh check がタグを見るので、履歴とタグも取る（fetch-depth: 0）
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: submodule のタグを取る
+        run: git submodule foreach --quiet --recursive 'git fetch --quiet --tags'
+
+      # versions.lock.md と実際の submodule（中のものも含む）が一致するか。違えばここで止める
+      - name: versions.lock.md と submodule の照合
+        run: scripts/submodules.sh check
+
+      - name: ruff（check と format --check）
+        run: scripts/lint.sh
+
+      # 照合は上で済んでいるが、test.sh も最初に同じ照合をする（手元と同じ入口）
+      - name: S1〜S8（ビルドと pytest）
+        run: scripts/test.sh
+
+      - name: 停止
+        if: always()
+        run: scripts/down.sh --all
+
+      - name: ログを残す
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 14

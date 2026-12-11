@@ -1,6 +1,36 @@
 # iot-system-integration
 
+[![integration](https://github.com/io0323/iot-system-integration/actions/workflows/integration.yml/badge.svg)](https://github.com/io0323/iot-system-integration/actions/workflows/integration.yml)
+
 作品01〜03（将来は04も）のホスト版を1つの環境で起動し、結合して確かめるリポジトリ。進め方と決まりは [CLAUDE.md](CLAUDE.md)、固定した版は [versions.lock.md](versions.lock.md)。
+期待値は共通仕様 [iot-common-spec](https://github.com/io0323/iot-common-spec) の節と決定番号を根拠にしている（シナリオと根拠の対応は [docs/test-spec.md](docs/test-spec.md)）。
+
+| 作品 | リポジトリ | device_id | つながり |
+|---|---|---|---|
+| 01 | [iot-thermal-guard-stm32](https://github.com/io0323/iot-thermal-guard-stm32) | mcu-c-01 | UART で 03 へ |
+| 02 | [iot-modular-node-esp32](https://github.com/io0323/iot-modular-node-esp32) | mcu-cpp-01 | MQTT |
+| 03 | [iot-control-hub-rpi](https://github.com/io0323/iot-control-hub-rpi) | gw-01 | MQTT、01 の変換 |
+| 04 の代わり | iotspec のシミュレータ（role app-01） | app-01 | MQTT で request を出す |
+
+## 最新の結果
+
+v0.3.0（2026-12-11）：共通仕様 v0.2.7・作品01 v0.2.1・作品02 v0.1.4・作品03 v0.9.6 で、S1〜S8 が 59/59 を3回とも合格（pytest 1回約6分35秒）。
+これまでの組み合わせと日ごとの記録は [versions.lock.md](versions.lock.md) の「合格した組み合わせ」と「結果」。
+
+| シナリオ | 内容 |
+|---|---|
+| S1 | 起動とつながり（3台の online・BOOT・telemetry） |
+| S2 | 01⇔03 の UART の変換 |
+| S3 | UART の断と回復 |
+| S4・S4b | 作品01 の再起動、gw-01 の再起動 |
+| S5 | request → cmd → ack |
+| S6・S6b | リースの更新と期限切れ・調停、ポンプの安全制約 |
+| S7 | 再送と重複排除、期限を過ぎた cmd は実行されない |
+| S8 | 作品02 の再起動 |
+
+## 動かし方
+
+Docker（Compose）と git があればよい。ビルドと pytest は runner コンテナ（Ubuntu 24.04）の中で動く。
 
 ```sh
 scripts/submodules.sh update    # git submodule update --init --recursive と、versions.lock.md の「実際の固定」の書き出し
@@ -34,5 +64,10 @@ socat でつなぐと、断を作るには socat を止めるしかない。止�
 ## テストのコードの検査
 
 ```sh
-scripts/lint.sh   # tests/ に ruff（pyproject.toml の dev の依存）
+scripts/lint.sh   # tests/ に ruff check と ruff format --check（pyproject.toml の dev の依存）
 ```
+
+## CI
+
+[.github/workflows/integration.yml](.github/workflows/integration.yml)：PR と main への push のたびに、ubuntu-latest で
+`scripts/submodules.sh check` → `scripts/lint.sh` → `scripts/test.sh`（S1〜S8 を全部）を流す。ログ（`logs/`）は成果物として14日残す。

@@ -128,7 +128,8 @@ def test_mcu_c_01_state_then_boot_order(running: Running) -> None:
     states = [
         r
         for r in by_kind(live(running.observer.records), UART_DEVICE, "state")
-        if r.payload.get("status") == "online" and r.message
+        if r.payload.get("status") == "online"
+        and r.message
         and r.message["boot_id"] == boot.message["boot_id"]
     ]
     assert states and states[0].index < boot.index, (boot.to_json(), [s.to_json() for s in states])
@@ -200,9 +201,7 @@ def test_telemetry_arrives_at_profile_periods(running: Running) -> None:
 
     def enough(records: list[Record]) -> bool:
         arrivals = {d: _arrivals(records, d) for d in DEVICES}
-        return all(
-            len(arrivals[d].get(ch, [])) >= TELEMETRY_MIN_ARRIVALS for (d, ch) in periods
-        )
+        return all(len(arrivals[d].get(ch, [])) >= TELEMETRY_MIN_ARRIVALS for (d, ch) in periods)
 
     running.observer.wait_for(
         enough, limit_s, f"全チャネルの telemetry が{TELEMETRY_MIN_ARRIVALS}回以上届く"
@@ -229,7 +228,9 @@ def test_telemetry_arrives_at_profile_periods(running: Running) -> None:
                 "max_gap_ms": round(max(gaps) * 1000),
             }
             if max(gaps) * 1000 > STALE_PERIOD_MULTIPLIER * period_ms:
-                stale.append(f"{device_id}/{channel}（最大 {max(gaps) * 1000:.0f}ms、周期 {period_ms}ms）")
+                stale.append(
+                    f"{device_id}/{channel}（最大 {max(gaps) * 1000:.0f}ms、周期 {period_ms}ms）"
+                )
     running.report["telemetry"] = measured
     assert not stale, f"stale になったチャネル：{stale}"
 
@@ -300,8 +301,12 @@ def test_no_acl_denials(running: Running, broker: BrokerAddress) -> None:
     probe = f"iotsi-acl-probe-{secrets.token_hex(3)}"
     _acl_probe(broker, probe)
     deadline = time.monotonic() + ACL_PROBE_TIMEOUT_S
-    while not [line for line in running.system.mosquitto_log() if "Denied" in line and probe in line]:
-        assert time.monotonic() < deadline, "わざと拒否させた発行が Mosquitto のログに出ない（検査が効かない）"
+    while not [
+        line for line in running.system.mosquitto_log() if "Denied" in line and probe in line
+    ]:
+        assert time.monotonic() < deadline, (
+            "わざと拒否させた発行が Mosquitto のログに出ない（検査が効かない）"
+        )
         time.sleep(0.1)
     denied = acl_denials(running.system.mosquitto_log(), ignore=probe)
     assert not denied, "\n".join(denied[:20])

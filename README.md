@@ -3,10 +3,14 @@
 作品01〜03（将来は04も）のホスト版を1つの環境で起動し、結合して確かめるリポジトリ。進め方と決まりは [CLAUDE.md](CLAUDE.md)、固定した版は [versions.lock.md](versions.lock.md)。
 
 ```sh
-git submodule update --init --recursive
-scripts/test.sh                 # docker compose の環境 → 3作品のビルド → pytest
+scripts/submodules.sh update    # git submodule update --init --recursive と、versions.lock.md の「実際の固定」の書き出し
+scripts/test.sh                 # versions.lock.md と submodule の確認 → docker compose の環境 → 3作品のビルド → pytest
 scripts/up.sh / scripts/down.sh # 3作品を起動・停止（ログは logs/）
 ```
+
+submodule の更新は必ず `scripts/submodules.sh update`（`--init --recursive`）で行う。作品の中の submodule（作品ごとの共通仕様の版）が
+古いままになるのを防ぐため（P3 で、作品02 の中の共通仕様が v0.2.6 のまま3回流してしまった）。`scripts/test.sh` は最初に
+`scripts/submodules.sh check` で versions.lock.md と実際の submodule（中のものも含む）を比べ、違えば止める。
 
 ## Mosquitto の設定
 

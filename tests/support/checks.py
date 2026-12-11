@@ -102,6 +102,29 @@ def after(records: list[Record], mono: float) -> list[Record]:
     return [r for r in records if r.received_mono >= mono]
 
 
+def actuator_levels(records: list[Record], device_id: str, actuator: str) -> list[tuple[Record, int, str | None]]:
+    """device_id の telemetry に載った actuator の (記録, level, owner)（第3章 telemetry の actuators[]、v0.2.1）。"""
+    found: list[tuple[Record, int, str | None]] = []
+    for r in by_kind(live(records), device_id, "telemetry"):
+        for a in r.payload.get("actuators") or []:
+            if a.get("id") == actuator:
+                found.append((r, int(a["level"]), a.get("owner")))
+    return found
+
+
+def cmds_to(records: list[Record], device_id: str, actuator: str | None = None) -> list[Record]:
+    """gw-01 が device_id に出した cmd（args.id が actuator のもの）。"""
+    return [
+        r
+        for r in by_kind(live(records), device_id, "cmd")
+        if actuator is None or (r.payload.get("args") or {}).get("id") == actuator
+    ]
+
+
+def cmd_acks(records: list[Record], device_id: str, cmd_id: str) -> list[Record]:
+    return [r for r in by_kind(live(records), device_id, "cmd/ack") if r.payload.get("cmd_id") == cmd_id]
+
+
 # ---------------------------------------------------------------- 条件待ち
 def wait_online(running: Running, device_id: str) -> Record:
     record: Record = running.observer.wait_for(

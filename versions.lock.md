@@ -4,14 +4,37 @@
 
 | submodule | 作品 | device_id | タグ | コミット |
 |---|---|---|---|---|
-| `external/iot-common-spec` | 共通仕様 | — | v0.2.6 | `fdd582fa698141ea025d757f494340d6e201c2a4` |
+| `external/iot-common-spec` | 共通仕様 | — | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
 | `external/iot-thermal-guard-stm32` | 作品01 | mcu-c-01 | v0.2.1 | `47eeb515f5731767857985931812083e262e2d7a` |
-| `external/iot-modular-node-esp32` | 作品02 | mcu-cpp-01 | v0.1.3 | `1f6771c74677110e5c5c969931f76f42ae5e3c4e` |
-| `external/iot-control-hub-rpi` | 作品03 | gw-01 | v0.9.4 | `6c3650efac1d963d0c5528ab119a99e865b74a40` |
+| `external/iot-modular-node-esp32` | 作品02 | mcu-cpp-01 | v0.1.4 | `2f9589ffa6e55ff4e4df8cce85d8a707bdfec140` |
+| `external/iot-control-hub-rpi` | 作品03 | gw-01 | v0.9.6 | `f739397bbecd95c1a969c9839261cc2fbf2cf1e2` |
 
 - 作品03 は v0.9.3 で gw-01 が自分の BOOT を出すようになった（findings F1 の修正、作品03 PR #11。v0.9.2 では S1 の gw-01 の BOOT が不合格だった）
 - 作品01 v0.2.1・作品02 v0.1.3 は、自身の submodule でも共通仕様 v0.2.6 を取り込んでいる。作品03 v0.9.4 は v0.2.6 #56（UART デバイスを STATE で online に戻す）の修正版
-- 作品03 のビルドは `-DFETCHCONTENT_SOURCE_DIR_IOTSPEC=external/iot-common-spec` で、この表の v0.2.6 を使う
+- 作品02 v0.1.4・作品03 v0.9.5 は共通仕様 v0.2.7 への追随版。作品03 v0.9.5 は MQTT のデバイスへの cmd に expires_at（最初の送信＋10秒）を付け、TIMED_OUT を最初の送信＋12秒にした（v0.2.7 #60）。v0.9.6 は findings F2 の修正版（cmd の ts・expires_at・TIMED_OUT の期限を同じ system 時刻から作り、failed の直前に system 時刻でも確かめる）。作品02 は製品のコードを変えていない（過ぎた cmd を rejected（expired）で弾く動きはもとからある）。作品01 は v0.2.7 の影響がない（#63）ので v0.2.1 のまま
+- 作品03 のビルドは `-DFETCHCONTENT_SOURCE_DIR_IOTSPEC=external/iot-common-spec` で、この表の v0.2.7 を使う
+
+## 実際の固定（作品の中の submodule を含む）
+
+`scripts/submodules.sh lock` が `git submodule status --recursive` から書き出す。`scripts/test.sh` は最初に
+`scripts/submodules.sh check` で、この表と上の表が実際の submodule と一致するかを確かめ、違えば止める。
+作品ごとに中の共通仕様の版が違うのは正常（そろえることは強制しない）。submodule の更新は `scripts/submodules.sh update`
+（`git submodule update --init --recursive`）で行う。
+
+<!-- submodules:begin（scripts/submodules.sh lock が書く。手で直さない） -->
+| パス | 入れ物 | タグ | コミット |
+|---|---|---|---|
+| `external/iot-common-spec` | （このリポジトリ） | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
+| `external/iot-control-hub-rpi` | （このリポジトリ） | v0.9.6 | `f739397bbecd95c1a969c9839261cc2fbf2cf1e2` |
+| `external/iot-modular-node-esp32` | （このリポジトリ） | v0.1.4 | `2f9589ffa6e55ff4e4df8cce85d8a707bdfec140` |
+| `external/iot-modular-node-esp32/external/iot-common-spec` | iot-modular-node-esp32 | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
+| `external/iot-thermal-guard-stm32` | （このリポジトリ） | v0.2.1 | `47eeb515f5731767857985931812083e262e2d7a` |
+| `external/iot-thermal-guard-stm32/external/iot-common-spec` | iot-thermal-guard-stm32 | v0.2.6 | `fdd582fa698141ea025d757f494340d6e201c2a4` |
+| `external/iot-thermal-guard-stm32/third_party/cmsis_core` | iot-thermal-guard-stm32 | v5.9.0_20250520 | `b7487de1303e2eb77c402432e368691e9dcfb5f0` |
+| `external/iot-thermal-guard-stm32/third_party/cmsis_device_f4` | iot-thermal-guard-stm32 | v2.6.12 | `8c79dcf2f1d866d139a5d66240083ae6194b6dd1` |
+| `external/iot-thermal-guard-stm32/third_party/stm32f4xx_hal_driver` | iot-thermal-guard-stm32 | v1.8.6 | `6ef30cf0ef6cc29ad518f37b9e6de89b6b815f90` |
+| `external/iot-thermal-guard-stm32/third_party/unity` | iot-thermal-guard-stm32 | v2.7.0 | `b6763fbd9cedfacaa89e2ad9fd00d615a234e355` |
+<!-- submodules:end -->
 
 ## 結果
 
@@ -26,3 +49,7 @@
 | 2026-12-06 | P2 | S4b（指令のあとの再起動を含む、同じ組み合わせ） | **合格 4/4**（v0.2.6 #57） |
 | 2026-12-06 | P2 | S3（同じ組み合わせ） | 短い断・再同期は合格。長い断は #54 の LOST の送り直しまで確認し、online に戻らず停止（v0.2.6 #56 は作品03 v0.9.4 で入る予定） |
 | 2026-12-06 | P2 | S1〜S4b と中継の単体テスト（共通仕様 v0.2.6・01 v0.2.1・02 v0.1.3・03 v0.9.4） | **合格 37/37 を3回**（3分49秒・3分52秒・3分49秒。S1 約122秒、S2 約62秒、S3 約22秒、S4 約14秒、S4b 約8秒）。S3 の長い断は #54（LOST の送り直し）と #56（GET_STATUS → STATE で online → DEVICE_ONLINE、つないでから 0.1〜0.2秒）まで自動で確かめた |
+| 2026-12-10 | P3 | S1〜S8 と中継の単体テスト（共通仕様 v0.2.6・01 v0.2.1・02 v0.1.3・03 v0.9.4） | **合格 58/58 を3回**（6分13秒・6分14秒・6分15秒。ビルドを含めた全体で 6分18秒〜6分23秒）。S5 のリースは ack から 9.9秒で戻る。S7 の LWT は止めてから 15.1〜15.7秒。S8 の led_grow は online から (a) 約1秒・(b) 約3秒で 700・auto に戻る |
+| 2026-12-10 | P3 | 止めているもの | S6 の request のリースを app-01 が送り直して保つ形（OQ #7）、S7 の再送切れのあとの遅れた実行（OQ #8。3回とも led_grow 500・manual で実行された。合否にせず report に記録）。どちらも v0.2.7 で決める |
+| 2026-12-10 | P3 | S1〜S8 と中継の単体テスト（共通仕様 v0.2.7・01 v0.2.1・02 v0.1.4・03 v0.9.5） | 1・2回目は **合格 59/59**（6分34秒・6分35秒）。3回目は 58/59：S7 の長い停止で failed の request/ack が作品03 の時刻で最初の送信から 11.995秒（12秒より 5 ms 早い）に出て不合格（findings F2）。S6 の #59（要求元の送り直し）と S7 の #60（溜まっていた cmd は rejected（expired）で実行されない）は3回とも合格。ただしこの3回は、作品02 の中の submodule（共通仕様）が v0.1.4 の固定（v0.2.7）でなく v0.2.6 のままだった（`git submodule update --recursive` の漏れ）。直したあと S7 の長い停止を6回流し、6回とも合格（12.004〜12.010秒）。3回通しはやり直す |
+| 2026-12-11 | P3 | S1〜S8 と中継の単体テスト（共通仕様 v0.2.7・01 v0.2.1・02 v0.1.4（中の共通仕様 v0.2.7）・03 v0.9.6。test.sh の最初の submodule の照合も3回とも一致） | **合格 59/59 を3回**（pytest 6分35秒・6分38秒・6分32秒。3回目はビルドを含めた全体で 6分42秒。1・2回目は pytest の前のビルド・環境の準備で 15〜30分止まった（1回目は作品03 のビルドが始まるまで、2回目は作品02 のビルドの途中。原因は確かめていない。テストの時間には入っていない）。S1 約123秒、S2 約62秒、S3 約22秒、S4 約14秒、S4b 約8秒、S5 約12秒、S6 約51秒、S6b 約47秒、S7 約29秒、S8 約24秒）。S7 の failed は作品03 の時刻で最初の送信から 12.001〜12.077秒（F2 は解決）、溜まっていた cmd は3回とも rejected（expired）。S6 の要求元の送り直しで約18.7秒保ち、やめて約9.5〜9.7秒で戻る |

@@ -16,6 +16,11 @@ BIN_MCU_CPP_01=$BUILD_DIR/work02/mcu_cpp_01
 BIN_GW=$BUILD_DIR/work03/bin/iot-gw
 BIN_GWCTL=$BUILD_DIR/work03/bin/gwctl
 PY=$BUILD_DIR/venv/bin/python
+# 作品04 は自分の仮想環境（uv sync を作品04 のディレクトリで、UV_PROJECT_ENVIRONMENT を別にして作る）
+VENV_APP04=$BUILD_DIR/venv04
+BIN_APP04=$VENV_APP04/bin/app04
+APP04_DIR=$RUN_DIR/app04
+APP04_URL=http://127.0.0.1:8000
 PID_DIR=$RUN_DIR/pids
 UART_MCU=$RUN_DIR/uart-mcu
 UART_GW=$RUN_DIR/uart-gw

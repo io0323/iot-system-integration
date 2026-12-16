@@ -16,17 +16,24 @@
 - request から作ったリースは要求元が更新する（第4章 リース、v0.2.7 #59）：app-01 が lease_s/3（3秒）ごとに新しい request_id で
   送り直すと、作品03 はそれぞれを新しい cmd_id の cmd にし、led_grow は最初のリースの期限を越えて 400・manual のまま。
   送り直しをやめると、作品03 は更新せず、最後の指令の受信から lease_s で既定値（0・none）に戻る
+- 本物の作品04 の保持（P5）：代役の確認のあとで作品04 を起動し、POST /api/v1/holds で led_grow 400 を保持する。作品04 は lease_s 60 の
+  request を、開始から20秒ごとに新しい request_id で送り直し（v0.2.7 #59、作品04 詳細設計 第6章「保持」）、作品03 はそれぞれを
+  新しい cmd_id の cmd にする。最初のリースの期限（60秒）を越えても 400・manual のまま。DELETE /holds/{id} で release が出て 0・none に戻る。
+  ルールの hold・schedule の優先度・lease 9秒の送り直しは代役のまま（作品04 は lease_s 60 の保持と、優先度 manual の操作しか出さない）
 """
 
 from __future__ import annotations
 
 import itertools
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from tests.conftest import Running
 from tests.support.app01 import send_request
+from tests.support.app04 import poll
 from tests.support.checks import (
+    APP,
     GATEWAY,
     MQTT_DEVICE,
     acl_denials,
@@ -37,6 +44,7 @@ from tests.support.checks import (
     cmd_acks,
     cmds_to,
     events,
+    live,
     wait_final_request_ack,
     wait_online,
     wait_record,
@@ -74,6 +82,12 @@ MANUAL_LEASE_S = 4
 RENEW_REQUESTS = 4  # 0・3・6・9秒に送る：最初のリースの期限（9秒）を越えて保つ
 RENEW_LEVEL = 400
 PUMP_AT = 31  # 土壌水分センサーの故障の間（soil の周期 10秒で fault が載ったあと）
+# 作品04 の保持（作品04 詳細設計 第6章「保持」）
+HOLD_LEASE_S = 60
+HOLD_RENEW_S = 20
+HOLD_LEVEL = 400
+HOLD_UNTIL = timedelta(minutes=10)
+HOLD_RENEW_TOLERANCE_S = 1.0
 
 
 def start_mono(running: Running) -> float:
@@ -418,6 +432,129 @@ def test_requester_renews_request_lease(running: Running, broker: Any) -> None:
         "send_intervals_s": [round(b[1] - a[1], 2) for a, b in itertools.pairwise(sent)],
         "held_until_after_first_ack_s": round(back.received_mono - first_ack.received_mono, 2),
         "expired_after_last_ack_s": round(expired_after, 2),
+    }
+
+
+def app_requests(records: list[Record], actuator: str) -> list[Record]:
+    """app-01 が発行した、actuator への request（第2章：トピックは発信元）。"""
+    return [
+        r
+        for r in live(records)
+        if r.is_kind(APP, "request") and (r.payload.get("args") or {}).get("id") == actuator
+    ]
+
+
+def test_app04_hold_renews_with_new_request_ids(running: Running) -> None:
+    """作品04 の保持：lease_s 60 の request を20秒ごとに新しい request_id で送り直し、作品03 はそれぞれを新しい cmd_id の
+    cmd（manual、lease 60）にする。最初のリースの期限を越えても led_grow は 400・manual。解除で release → 0・none
+    （第4章 リース、v0.2.7 #59、作品04 詳細設計 第6章「保持」）。ルールを外し、代役の送り直しが期限で戻ったあとに行う。"""
+    app04 = running.app04
+    app04.start()
+    wait_online(running, APP)
+    begin = time.monotonic()
+    started = app04.start_hold(MQTT_DEVICE, "led_grow", HOLD_LEVEL, datetime.now(UTC) + HOLD_UNTIL)
+    hold_id = int(started["id"])
+    assert started["status"] == "active" and started["lease_s"] == HOLD_LEASE_S, started
+
+    first_ack = wait_record(
+        running,
+        lambda rs: [
+            a
+            for r in app_requests(after(rs, begin), "led_grow")[:1]
+            for c in cmds_to(rs, MQTT_DEVICE, "led_grow")
+            if (c.payload.get("origin") or {}).get("ref") == r.payload["request_id"]
+            for a in cmd_acks(rs, MQTT_DEVICE, c.payload["cmd_id"])
+        ],
+        REQUEST_TIMEOUT_S,
+        "保持の最初の cmd/ack",
+    )
+    # 最初のリースの期限（cmd/ack＋60秒）を越えるまで観測する
+    wait_until_mono(
+        running,
+        first_ack.received_mono + HOLD_LEASE_S + TELEMETRY_PERIOD_S + MARGIN_S,
+        "最初のリースの期限を越える",
+    )
+    sent = app_requests(after(running.observer.records, begin), "led_grow")
+    assert len(sent) >= HOLD_LEASE_S // HOLD_RENEW_S + 1, [r.to_json() for r in sent]
+    assert sent[0].payload["request_id"] == started["request_id"], sent[0].to_json()
+    assert len({r.payload["request_id"] for r in sent}) == len(sent), "送り直しの request_id が同じ"
+    assert all(
+        r.payload["kind"] == "manual"
+        and r.payload["op"] == "set_actuator"
+        and r.payload["args"] == {"id": "led_grow", "level": HOLD_LEVEL}
+        and r.payload["lease_s"] == HOLD_LEASE_S
+        for r in sent
+    ), [r.to_json() for r in sent]
+    intervals = [round(b.received_mono - a.received_mono, 2) for a, b in itertools.pairwise(sent)]
+    assert all(abs(i - HOLD_RENEW_S) <= HOLD_RENEW_TOLERANCE_S for i in intervals), intervals
+    # 作品03 はそれぞれを新しい cmd_id の cmd（manual、lease 60）にし、作品02 は done
+    cmd_ids = []
+    for r in sent:
+        acks = wait_final_request_ack(running, r.payload["request_id"], REQUEST_TIMEOUT_S)
+        assert [a.payload["status"] for a in acks] == ["accepted", "done"], [
+            a.to_json() for a in acks
+        ]
+        cmds = [
+            c
+            for c in cmds_to(running.observer.records, MQTT_DEVICE, "led_grow")
+            if (c.payload.get("origin") or {}).get("ref") == r.payload["request_id"]
+        ]
+        assert len(cmds) == 1 and cmds[0].payload["cmd_id"] == acks[-1].payload["cmd_id"], [
+            c.to_json() for c in cmds
+        ]
+        assert (
+            cmds[0].payload["priority"] == "manual" and cmds[0].payload["lease_s"] == HOLD_LEASE_S
+        )
+        cmd_ids.append(cmds[0].payload["cmd_id"])
+    assert len(set(cmd_ids)) == len(cmd_ids), cmd_ids
+    held = [
+        (lv, o)
+        for r, lv, o in actuator_levels(running.observer.records, MQTT_DEVICE, "led_grow")
+        if first_ack.received_mono + TELEMETRY_PERIOD_S + 0.1 <= r.received_mono
+    ]
+    assert held and set(held) == {(HOLD_LEVEL, "manual")}, sorted(set(held))
+    hold = app04.hold(hold_id)
+    assert hold["status"] == "active", hold
+    actuator = app04.actuators()[(MQTT_DEVICE, "led_grow")]
+    assert (actuator["level"], actuator["owner"], (actuator["hold"] or {}).get("id")) == (
+        HOLD_LEVEL,
+        "manual",
+        hold_id,
+    ), actuator
+
+    # 解除：release の request（origin hold）→ cmd release → 0・none（作品04 詳細設計 第6章 保持の終了の表）
+    release_id = app04.release_hold(hold_id)
+    released = wait_final_request_ack(running, release_id, REQUEST_TIMEOUT_S)
+    assert released[-1].payload["status"] == "done", [a.to_json() for a in released]
+    release = [
+        r
+        for r in app_requests(running.observer.records, "led_grow")
+        if r.payload["request_id"] == release_id
+    ]
+    assert release and release[0].payload["op"] == "release", [r.to_json() for r in release]
+    off = wait_record(
+        running,
+        lambda rs: [
+            r
+            for r, lv, o in actuator_levels(
+                after(rs, released[-1].received_mono), MQTT_DEVICE, "led_grow"
+            )
+            if (lv, o) == (0, "none")
+        ],
+        TELEMETRY_PERIOD_S + MARGIN_S,
+        "解除のあと led_grow が 0・none",
+    )
+    ended = poll(
+        lambda: h if (h := app04.hold(hold_id))["status"] == "ended" else None,
+        REQUEST_TIMEOUT_S,
+        "作品04 の保持が ended",
+    )
+    assert ended["end_reason"] == "released", ended
+    running.report["app04_hold"] = {
+        "requests": len(sent),
+        "renew_intervals_s": intervals,
+        "held_after_first_ack_s": round(off.received_mono - first_ack.received_mono, 2),
+        "release_to_off_s": round(off.received_mono - released[-1].received_mono, 2),
     }
 
 

@@ -1,6 +1,6 @@
 # iot-system-integration
 
-作品01〜03（将来は04も）をホスト版で結合して通しで確かめるリポジトリ。
+作品01〜04 を結合して通しで確かめるリポジトリ（作品01〜03 はホスト版、作品04 は Python のアプリをそのまま動かす）。
 
 ## 前提
 - 共通仕様は iot-common-spec（docs/spec.md・schemas/・CHANGELOG・open-questions）が正。
@@ -16,7 +16,10 @@
   ACL 設定と gen_passwd.sh をそのまま使い、各プロセスは自分の device_id で接続する
 - UART は tests/support の自前の中継（pty 2つ・固定パス）でつなぐ。断の間のバイトは捨てる。01 は IOTSPEC_UART_PATH（または引数）、03 はその作品の設定でパスを渡す
 - テストは pytest（Python 3.12、uv）。MQTT の観測者は iot/v1/home/# を全部購読し、
-  全メッセージを iot-common-spec の Schema で検証する。04 の代わりは iotspec のシミュレータ（role app-01）で行い、request を出す
+  全メッセージを iot-common-spec の Schema で検証する。04 は P5 から本物の作品04（iot-env-manager-rpi）を runner の中で動かし、
+  REST API（/api/v1）から request を出す。作品04 の操作では作れない形（同じ request_id の送り直し、lease 9秒、schedule の優先度、pump の limited）は
+  iotspec のシミュレータ（role app-01）の代役のまま。作品04 と代役は同じシナリオの中で同時に動かさない（どちらも app-01 の名義で state を出す）
+  - 作品04 の期待値は共通仕様の節と、作品04 の詳細設計の章を根拠にする。作品04 にテスト用の設定は足さない
 - 刺激（温度・ボタン・センサー値）の入れ方は、各作品のホスト版がすでに持つ仕組みだけを使う。無ければ止めて報告する
 - 障害の再現（回線断・応答なし・再起動）はテスト側で行う：中継を切る、SIGSTOP/SIGCONT、プロセスの kill と再起動
 
@@ -27,10 +30,11 @@
 - P4 CI（GitHub Actions）、docs/test-spec.md（シナリオと根拠の節の対応表）、結果の表、README
   - ruff format は P4 で、整形だけの独立したコミットとして行う（それまではかけない）
   - P4 のタグは v0.4.0（v1.0.0 にはしない）
-- v1.0.0 は、作品04 を含む4作品の結合がそろったときのために取っておく
+- P5 作品04 を本物にして4作品を結合（共通仕様 v0.2.8）：S1・S3・S5・S6・S7 に作品04 の確認、S9 作品04 の取り込み、S10 作品04 の再起動。
+  マージ後に io が v1.0.0 のタグを付ける。共通仕様 v0.2.9 の候補（作品04 の OQ-4・9・11・12）は v1.1.0 で取り込む
 
 ## 運用
 - フェーズごとに phase-N/... ブランチ → gh pr create。マージとタグ付けは io が行う
 - 各フェーズの PR では、マージ後に付けるタグと同じ版を pyproject.toml の version に書いておく（例：P2 は 0.2.0 → タグ v0.2.0）
 - 仕様外の判断は docs/open-questions.md に書いて止める。共通仕様の変更が要るなら iot-common-spec への変更案として書き、ここでは吸収しない
-- シナリオは決定的に。待ちは固定 sleep ではなく条件待ち（上限時間つき）。全体で 10 分以内を目安
+- シナリオは決定的に。待ちは固定 sleep ではなく条件待ち（上限時間つき）。全体（S1〜S10）で 15 分以内を目安

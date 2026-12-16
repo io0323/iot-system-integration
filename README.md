@@ -2,7 +2,7 @@
 
 [![integration](https://github.com/io0323/iot-system-integration/actions/workflows/integration.yml/badge.svg)](https://github.com/io0323/iot-system-integration/actions/workflows/integration.yml)
 
-作品01〜03（将来は04も）のホスト版を1つの環境で起動し、結合して確かめるリポジトリ。進め方と決まりは [CLAUDE.md](CLAUDE.md)、固定した版は [versions.lock.md](versions.lock.md)。
+作品01〜04（作品01〜03 はホスト版）を1つの環境で起動し、結合して確かめるリポジトリ。進め方と決まりは [CLAUDE.md](CLAUDE.md)、固定した版は [versions.lock.md](versions.lock.md)。
 期待値は共通仕様 [iot-common-spec](https://github.com/io0323/iot-common-spec) の節と決定番号を根拠にしている（シナリオと根拠の対応は [docs/test-spec.md](docs/test-spec.md)）。
 
 | 作品 | リポジトリ | device_id | つながり |
@@ -10,7 +10,8 @@
 | 01 | [iot-thermal-guard-stm32](https://github.com/io0323/iot-thermal-guard-stm32) | mcu-c-01 | UART で 03 へ |
 | 02 | [iot-modular-node-esp32](https://github.com/io0323/iot-modular-node-esp32) | mcu-cpp-01 | MQTT |
 | 03 | [iot-control-hub-rpi](https://github.com/io0323/iot-control-hub-rpi) | gw-01 | MQTT、01 の変換 |
-| 04 の代わり | iotspec のシミュレータ（role app-01） | app-01 | MQTT で request を出す |
+| 04 | [iot-env-manager-rpi](https://github.com/io0323/iot-env-manager-rpi) | app-01 | MQTT。保存・表示・分析と、REST API から 03 への request（[詳細設計](https://github.com/io0323/iot-env-manager-rpi/blob/v0.9.0/docs/design/02-detailed-design.md)） |
+| 04 の代役 | iotspec のシミュレータ（role app-01、[tests/support/app01.py](tests/support/app01.py)） | app-01 | 作品04 の操作では作れない形の request（同じ request_id の送り直し、lease 9秒など）。作品04 と同時には動かさない |
 
 ## 最新の結果
 
@@ -27,6 +28,11 @@ v0.3.0（2026-12-11）：共通仕様 v0.2.7・作品01 v0.2.1・作品02 v0.1.4
 | S6・S6b | リースの更新と期限切れ・調停、ポンプの安全制約 |
 | S7 | 再送と重複排除、期限を過ぎた cmd は実行されない |
 | S8 | 作品02 の再起動 |
+| S9 | 作品04 の取り込み（最新値・イベント・件数、gw-01 の停止で mcu-c-01 が不明） |
+| S10 | 作品04 の再起動（保持中の異常終了、正常停止、window の途中の異常終了） |
+
+S1・S3・S5・S6・S7 は、代役の確認のあとで本物の作品04 を起動し、作品04 の REST API から同じ形を確かめる（S1 は最初から作品04 を起動）。
+代役のまま残した確認とその理由は [docs/test-spec.md](docs/test-spec.md) の「作品04 を使わず代役のまま残した確認」。
 
 ## 動かし方
 
@@ -34,13 +40,22 @@ Docker（Compose）と git があればよい。ビルドと pytest は runner �
 
 ```sh
 scripts/submodules.sh update    # git submodule update --init --recursive と、versions.lock.md の「実際の固定」の書き出し
-scripts/test.sh                 # versions.lock.md と submodule の確認 → docker compose の環境 → 3作品のビルド → pytest
-scripts/up.sh / scripts/down.sh # 3作品を起動・停止（ログは logs/）
+scripts/test.sh                 # versions.lock.md と submodule の確認 → docker compose の環境 → 4作品のビルド → pytest
+scripts/up.sh / scripts/down.sh # 作品01〜03 を起動・停止（IOTSI_START_APP04=1 なら作品04 も。ログは logs/）
 ```
 
 submodule の更新は必ず `scripts/submodules.sh update`（`--init --recursive`）で行う。作品の中の submodule（作品ごとの共通仕様の版）が
 古いままになるのを防ぐため（P3 で、作品02 の中の共通仕様が v0.2.6 のまま3回流してしまった）。`scripts/test.sh` は最初に
 `scripts/submodules.sh check` で versions.lock.md と実際の submodule（中のものも含む）を比べ、違えば止める。
+
+## 作品04 の起動
+
+作品04 は runner の中で、作品04 のリポジトリの `uv sync --frozen`（仮想環境は `build/venv04`。結合テストの `build/venv` と分ける）で作った
+`app04` を動かす（[scripts/proc.sh](scripts/proc.sh) の `app-01`）。起動の前に `app04 db upgrade`、そのあと `app04 serve --host 127.0.0.1 --port 8000`。
+設定は環境変数（作品04 の README「設定」）：`APP04_SITE=home`、`APP04_MQTT_URL=mqtt://mosquitto:1883`、`APP04_MQTT_PASSWORD`（ほかの作品と同じ
+`IOTSPEC_MQTT_PASSWORD`）、`APP04_SESSION_SECRET`（シナリオごとに乱数で作る）、DB・状態ディレクトリ・レポートは `/tmp/iotsi/app04/` の下、
+プロファイルは作品04 の中の共通仕様の `profiles/`。テストから呼ぶ API トークンは `app04 token create --role operator --name iotsi` で作る。
+`scripts/up.sh` はシナリオの初めにこのディレクトリを空にするので、作品04 の BOOT はいつも power_on（no_previous_record）から始まる。
 
 ## Mosquitto の設定
 
@@ -70,4 +85,4 @@ scripts/lint.sh   # tests/ に ruff check と ruff format --check（pyproject.to
 ## CI
 
 [.github/workflows/integration.yml](.github/workflows/integration.yml)：PR と main への push のたびに、ubuntu-latest で
-`scripts/submodules.sh check` → `scripts/lint.sh` → `scripts/test.sh`（S1〜S8 を全部）を流す。ログ（`logs/`）は成果物として14日残す。
+`scripts/submodules.sh check` → `scripts/lint.sh` → `scripts/test.sh`（S1〜S10 を全部）を流す。ログ（`logs/`）は成果物として14日残す。

@@ -4,15 +4,17 @@
 
 | submodule | 作品 | device_id | タグ | コミット |
 |---|---|---|---|---|
-| `external/iot-common-spec` | 共通仕様 | — | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
+| `external/iot-common-spec` | 共通仕様 | — | v0.2.8 | `120b0e27b76a856c3fa32783929cc7abbd9f060d` |
 | `external/iot-thermal-guard-stm32` | 作品01 | mcu-c-01 | v0.2.1 | `47eeb515f5731767857985931812083e262e2d7a` |
 | `external/iot-modular-node-esp32` | 作品02 | mcu-cpp-01 | v0.1.4 | `2f9589ffa6e55ff4e4df8cce85d8a707bdfec140` |
 | `external/iot-control-hub-rpi` | 作品03 | gw-01 | v0.9.6 | `f739397bbecd95c1a969c9839261cc2fbf2cf1e2` |
+| `external/iot-env-manager-rpi` | 作品04 | app-01 | v0.9.0 | `4d788403512944b449d0ecd8f7a8ba8e741ac228` |
 
 - 作品03 は v0.9.3 で gw-01 が自分の BOOT を出すようになった（findings F1 の修正、作品03 PR #11。v0.9.2 では S1 の gw-01 の BOOT が不合格だった）
 - 作品01 v0.2.1・作品02 v0.1.3 は、自身の submodule でも共通仕様 v0.2.6 を取り込んでいる。作品03 v0.9.4 は v0.2.6 #56（UART デバイスを STATE で online に戻す）の修正版
 - 作品02 v0.1.4・作品03 v0.9.5 は共通仕様 v0.2.7 への追随版。作品03 v0.9.5 は MQTT のデバイスへの cmd に expires_at（最初の送信＋10秒）を付け、TIMED_OUT を最初の送信＋12秒にした（v0.2.7 #60）。v0.9.6 は findings F2 の修正版（cmd の ts・expires_at・TIMED_OUT の期限を同じ system 時刻から作り、failed の直前に system 時刻でも確かめる）。作品02 は製品のコードを変えていない（過ぎた cmd を rejected（expired）で弾く動きはもとからある）。作品01 は v0.2.7 の影響がない（#63）ので v0.2.1 のまま
-- 作品03 のビルドは `-DFETCHCONTENT_SOURCE_DIR_IOTSPEC=external/iot-common-spec` で、この表の v0.2.7 を使う
+- 作品03 のビルドは `-DFETCHCONTENT_SOURCE_DIR_IOTSPEC=external/iot-common-spec` で、この表の共通仕様（P5 から v0.2.8）を使う
+- 作品04 v0.9.0 は自身の submodule で共通仕様 v0.2.8 を取り込む（P5 で追加）。結合リポジトリの共通仕様も P5 で v0.2.8 に上げた（v0.2.8 は #65：CLOCK_SKEW の発行は作品03 だけ）
 
 ## 実際の固定（作品の中の submodule を含む）
 
@@ -24,8 +26,10 @@
 <!-- submodules:begin（scripts/submodules.sh lock が書く。手で直さない） -->
 | パス | 入れ物 | タグ | コミット |
 |---|---|---|---|
-| `external/iot-common-spec` | （このリポジトリ） | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
+| `external/iot-common-spec` | （このリポジトリ） | v0.2.8 | `120b0e27b76a856c3fa32783929cc7abbd9f060d` |
 | `external/iot-control-hub-rpi` | （このリポジトリ） | v0.9.6 | `f739397bbecd95c1a969c9839261cc2fbf2cf1e2` |
+| `external/iot-env-manager-rpi` | （このリポジトリ） | v0.9.0 | `4d788403512944b449d0ecd8f7a8ba8e741ac228` |
+| `external/iot-env-manager-rpi/external/iot-common-spec` | iot-env-manager-rpi | v0.2.8 | `120b0e27b76a856c3fa32783929cc7abbd9f060d` |
 | `external/iot-modular-node-esp32` | （このリポジトリ） | v0.1.4 | `2f9589ffa6e55ff4e4df8cce85d8a707bdfec140` |
 | `external/iot-modular-node-esp32/external/iot-common-spec` | iot-modular-node-esp32 | v0.2.7 | `eec70c2f6cc2b16f52ac7e84d2d127d7e7521186` |
 | `external/iot-thermal-guard-stm32` | （このリポジトリ） | v0.2.1 | `47eeb515f5731767857985931812083e262e2d7a` |

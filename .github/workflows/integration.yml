@@ -1,4 +1,4 @@
-# 結合テスト（S1〜S8）を ubuntu-latest で流す。手元と同じ scripts/test.sh（Docker Compose の runner の中でビルドと pytest）。
+# 結合テスト（S1〜S10、作品01〜04）を ubuntu-latest で流す。手元と同じ scripts/test.sh（Docker Compose の runner の中でビルドと pytest）。
 # 作品と共通仕様は public なので、submodule の取得にトークンは要らない。
 name: integration
 
@@ -34,7 +34,7 @@ jobs:
         run: scripts/lint.sh
 
       # 照合は上で済んでいるが、test.sh も最初に同じ照合をする（手元と同じ入口）
-      - name: S1〜S8（ビルドと pytest）
+      - name: S1〜S10（ビルドと pytest）
         run: scripts/test.sh
 
       - name: 停止

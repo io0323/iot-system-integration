@@ -170,12 +170,15 @@ def test_sigkill_lwt_then_boot_watchdog(running: Running) -> None:
     r = restart_gw(running, "KILL")
     # LWT：gw-01 の offline。mcu-c-01 の最後の state は bridged_by gw-01（受信側は状態不明として扱う。第5章）
     assert r["last_mcu_state"].payload.get("bridged_by") == GATEWAY, r["last_mcu_state"].to_json()
+    # 止まっている間 mcu-c-01 名義の電文は出ない。窓は gw-01 の LWT（offline）から起動し直すまで：SIGKILL の直前に
+    # gw-01 が発行した電文は、ブローカーには LWT より先に届き、観測者にも LWT より先に届く（同じ接続の順序）。
+    # SIGKILL を送った時刻から数えると、その直前に発行されて届く途中の電文を拾ってしまう（P5 の CI で1回あった）
     down = [
         x
         for x in mcu_live(running.observer.records)
-        if r["stopped"] < x.received_mono < r["started"]
+        if x.index > r["offline"].index and x.received_mono < r["started"]
     ]
-    assert not down, [x.to_json() for x in down[:3]]  # 止まっている間 mcu-c-01 名義の電文は出ない
+    assert not down, [x.to_json() for x in down[:3]]
     check_gw_boot(running, r, "watchdog", "same_os_boot")
     ret = mcu_return(running, r)
     assert (

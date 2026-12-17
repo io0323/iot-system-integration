@@ -61,7 +61,7 @@
 | | | 同じ request_id の送り直し：done と同じ cmd_id が返り、cmd は1回だけ | 第4章（request_id を1時間記憶） | 合格 |
 | | | request のリースは受信時刻＋lease_s で切れ、fan_main は 0・none に戻る（要求元の送り直しによる更新は S6 で確かめる） | 第4章 リース | 合格（ack から約 9.9秒。telemetry の周期の分遅れて見える） |
 | | | max_on_s（30秒）を超える lease_s の pump：cmd/ack に limited true と applied。release で 0 | 第4章 リース（安全制約が優先）、profiles/mcu-cpp-01.yaml | 合格 |
-| | | **作品04**：POST /api/v1/requests で fan_main 300（lease_s 9）。request（manual）は1回、cmd → cmd/ack done → request/ack accepted → done。作品04 の要求は done で cmd_id が線の上と同じ、/actuators で 300・manual。単発は更新しないので受けてから9秒で 0・none | 第3・4章、作品04 詳細設計 第6章・第8章 | 合格（約 9.4秒で戻る） |
+| | | **作品04**：POST /api/v1/requests で fan_main 300（lease_s 9）。request（manual）は1回、cmd → cmd/ack done → request/ack accepted → done。作品04 の要求は done で cmd_id が線の上と同じ、/actuators で 300・manual。単発は更新しないので受けてから9秒で 0・none | 第3・4章、作品04 詳細設計 第6章・第8章 | 合格（ack から 9.55〜9.67秒で戻る。2026-12-17 の3回） |
 | S6 リースと調停 | [test_s6_lease_arbitration.py](../tests/test_s6_lease_arbitration.py) | ルールの hold：作品03 は lease_s/3（3秒）ごとに新しい cmd_id で送り直し、その間 led_grow は 700・auto | 第4章 リース | 合格 |
 | | | auto の制御中の schedule の request は rejected（lower_priority） | 第3章 request/ack の reason、第4章 優先度 | 合格 |
 | | | manual（lease 4秒）が上書きし、その期限のあと作品03 がルールの指令を引き継いで 700・auto に戻す | 第4章 優先度、作品03 open-questions #24 | 合格 |
@@ -69,15 +69,15 @@
 | | | 土壌水分センサーの故障中の pump：cmd/ack rejected（unsafe）、request/ack failed（unsafe） | 作品02 #23、作品03 open-questions #22 | 合格 |
 | | | 条件が外れたら RULE_CLEARED と release、led_grow は 0・none、そのあと更新はない | 作品03 基本設計 第6章 | 合格 |
 | | | app-01 が新しい request_id で lease_s/3（3秒）ごとに4回送り直す：作品03 はそれぞれを新しい cmd_id の cmd（manual、lease 9）にし、led_grow は最初のリースの期限を越えて 400・manual のまま。送り直しをやめると作品03 は更新せず、最後の cmd/ack から lease_s で 0・none に戻る | 第4章 リース、v0.2.7 #59、OQ #7 | 合格（約18.7秒保ち、送り直しをやめて約9.5〜9.7秒で戻る。2026-12-11 の3回） |
-| | | **作品04**：POST /api/v1/holds で led_grow 400 を保持。作品04 は lease_s 60 の request を開始から20秒ごとに新しい request_id で送り、作品03 はそれぞれを新しい cmd_id の cmd（manual、lease 60）にする。最初の cmd/ack から60秒を越えても 400・manual。DELETE /holds/{id} で release → 0・none、保持は ended（released） | 第4章 リース、v0.2.7 #59、作品04 詳細設計 第6章「保持」 | 合格（送り直しの間隔 20.0秒） |
+| | | **作品04**：POST /api/v1/holds で led_grow 400 を保持。作品04 は lease_s 60 の request を開始から20秒ごとに新しい request_id で送り、作品03 はそれぞれを新しい cmd_id の cmd（manual、lease 60）にする。最初の cmd/ack から60秒を越えても 400・manual。DELETE /holds/{id} で release → 0・none、保持は ended（released） | 第4章 リース、v0.2.7 #59、作品04 詳細設計 第6章「保持」 | 合格（送り直しの間隔 20.0秒、最初の ack から約 62.5〜62.8秒保って解除） |
 | S6b ポンプの安全制約 | [test_s6b_pump_safety.py](../tests/test_s6b_pump_safety.py) | ルールで pump 1000（done、limited false）→ 30秒で INTERLOCK_ACTIVE（pump、max_on_s）、出力 0・interlock | 第4章 リース（安全制約はリースより常に優先）、作品02 #17・#24 | 合格（約 30.0秒） |
 | | | 止めたあとの更新は ack が done・limited true・applied 0 で、再開しない | 作品02 #17・#20、詳細設計 第8章 | 合格 |
 | | | 条件が外れたら release（done） | 作品03 基本設計 第6章 | 合格 |
 | S7 再送と重複排除 | [test_s7_retry_dedup.py](../tests/test_s7_retry_dedup.py) | 作品02 を 3秒 SIGSTOP：作品03 は同じ cmd_id で2秒ごとに再送、作品02 は1回だけ実行（ログの duplicate）、cmd/ack の payload は全部同じでエンベロープの seq は別、request/ack の done は1回。offline にならない | 第4章 区間ごとの約束・重複排除、作品02 #28 | 合格 |
 | | | 作品02 を 20秒 SIGSTOP（keepalive 10秒の1.5倍で LWT）：cmd に expires_at＝最初の送信＋10秒（再送も同じ cmd_id・同じ値）、再送3回のあと request/ack failed（target_offline）は最初の送信から12秒より前に来ない（作品03 のエンベロープの ts で比べる）、COMMAND_FAILED（timeout）、約15秒で LWT の offline と DEVICE_OFFLINE、offline の間の request は rejected（target_offline）で cmd を作らない、SIGCONT のあと online と DEVICE_ONLINE | 第4章、v0.2.6 #55、v0.2.7 #60、第2章 state（LWT）、作品03 #22・#25 | 合格（failed は作品03 の時刻で最初の送信から 12.001〜12.077秒、作品03 v0.9.6。v0.9.5 では 11.995秒が出た：findings F2） |
 | | | ソケットに溜まっていた cmd は SIGCONT のあと expires_at を過ぎて届くので実行されない：作品02 は rejected（expired）（ログの ack、重複も同じ）、led_grow は 500 にならない | 第3章、第4章「指令の期限と、失敗と返したあとの実行」、v0.2.7 #60、OQ #8 | 合格（作品02 v0.1.4・作品03 v0.9.6。作品03 v0.9.4 では led_grow 500・manual で実行されていた） |
-| | | **作品04**：作品03（gw-01）を 7秒 SIGSTOP した間に作品04 の API から要求。作品04 は同じ request_id・同じ payload の request を5秒ごとに再送し（エンベロープの msg_id は別、最大3回）、SIGCONT のあと作品03 は cmd を1回だけ作って done（作品02 の実行も1回）。作品04 の要求は done、送信回数は再送を含めた数 | 第4章（request の再送、request_id を1時間記憶）、作品04 詳細設計 第6章 | 合格（再送1回、間隔 5.0秒） |
-| | | **作品04**：作品02 を 20秒 SIGSTOP した間に作品04 の API から要求。request/ack failed（target_offline）は最初の cmd から12秒より前に来ない（作品03 の ts）。作品04 は accepted を受けたので再送せず、要求は failed（target_offline） | v0.2.7 #60、作品04 詳細設計 第6章 | 合格 |
+| | | **作品04**：作品03（gw-01）を 7秒 SIGSTOP した間に作品04 の API から要求。作品04 は同じ request_id・同じ payload の request を5秒ごとに再送し（エンベロープの msg_id は別、最大3回）、SIGCONT のあと作品03 は cmd を1回だけ作って done（作品02 の実行も1回）。作品04 の要求は done、送信回数は再送を含めた数 | 第4章（request の再送、request_id を1時間記憶）、作品04 詳細設計 第6章 | 合格（再送1回、間隔 5.01秒） |
+| | | **作品04**：作品02 を 20秒 SIGSTOP した間に作品04 の API から要求。request/ack failed（target_offline）は最初の cmd から12秒より前に来ない（作品03 の ts）。作品04 は accepted を受けたので再送せず、要求は failed（target_offline） | v0.2.7 #60、作品04 詳細設計 第6章 |合格（作品03 の時刻で 12.002〜12.005秒） |
 | S8 作品02 の再起動 | [test_s8_mcu_cpp_restart.py](../tests/test_s8_mcu_cpp_restart.py) | (a) SIGKILL してすぐ起動（power_on）、(b) SIGKILL → LWT・DEVICE_OFFLINE → 5秒おいて起動（watchdog）。どちらも：LWT の offline（止める前の boot_id）、DEVICE_OFFLINE → DEVICE_ONLINE、新しい boot_id の online → BOOT を1回（reset_reason は MCU_CPP_01_RESET_REASON）、state・event の seq は 0 から | 第2章 state、第3章 seq、第6章 BOOT、v0.2.6 #58、作品02 README | 合格 |
 | | | 作品02 は 0 から始め、再起動の前の manual のリース（fan_main 300、lease 60秒）は戻らない：fan_main は 0・none | 作品02 基本設計（起動直後は全アクチュエーター停止）、第4章 リース、v0.2.7 #59（作品03 は request のリースを更新しない） | 合格 |
 | | | ルールの hold は作品03 の次の更新で戻る：online から 3秒＋telemetry の周期＋余裕のうちに led_grow 700・auto | 第4章 リース | 合格（(a) 約1秒、(b) 約3秒。(b) では offline の間、作品03 は更新を送らない：記録のみ） |
@@ -86,7 +86,7 @@
 | | | GET /api/v1/events に作品01〜03 の BOOT（msg_id・detail が線の上と同じ）。作品04 は自分の電文を取り込まないので、app-01 の BOOT は S1 で線の上で確かめる | 第6章 BOOT、作品04 詳細設計 第4章 | 合格 |
 | | | gw-01 を SIGKILL：LWT で gw-01 は offline、mcu-c-01 は不明（最新値の device_status も不明）、mcu-cpp-01 は online のまま。起動し直すと3台とも online | 第2章 state（LWT）、第5章 bridged_by（v0.2.1）、作品04 詳細設計 第4章「機器の状態」 | 合格 |
 | | | /health の重複・Schema 違反・時刻ずれが0（DB の書き込みの失敗・重複も0）。app-01 の event は BOOT だけで、CLOCK_SKEW を出さない | 第5章、v0.2.8 #65、作品04 詳細設計 第4章「件数の公開」 | 合格 |
-| S10 作品04 の再起動 | [test_s10_app04_restart.py](../tests/test_s10_app04_restart.py) | 保持中（led_grow 400）に2回目の送り直しの cmd/ack のあと SIGKILL：app-01 の LWT、作品04 の request は止まり、作品03 は更新しないので最後の cmd/ack から60秒で 0・none | 第4章 リース、v0.2.7 #59、作品04 詳細設計 第3章（停止）・第6章 | 合格（約 60.8秒） |
+| S10 作品04 の再起動 | [test_s10_app04_restart.py](../tests/test_s10_app04_restart.py) | 保持中（led_grow 400）に2回目の送り直しの cmd/ack のあと SIGKILL：app-01 の LWT、作品04 の request は止まり、作品03 は更新しないので最後の cmd/ack から60秒で 0・none | 第4章 リース、v0.2.7 #59、作品04 詳細設計 第3章（停止）・第6章 | 合格（60.69〜60.76秒） |
 | | | 起動し直すと state(online) → BOOT（watchdog・same_os_boot）、その保持は ended（restarted）で、再起動のあと manual の request は出ない | 作品04 詳細設計 第3章 reset_reason の判定・第6章 保持の終了 | 合格 |
 | | | SIGTERM で止めると state(offline)、起動し直すと BOOT（software・clean_shutdown_marker）、boot_id は新しい | 作品04 詳細設計 第3章 | 合格 |
 | | | window のスケジュール（fan_main 600、3分）を先に作り、2回目（S＋20秒）の cmd/ack のあと SIGKILL → 起動し直す。どの request も request_id が schedule_request_id(schedule_id, planned_at)、payload の schedule.planned_at が S＋k×20秒。止まる前は k＝0・1、起動し直したあとは次の回から続け、同じ回を2度送らない。どの request_id の cmd も作品03 で1回だけ。止まっている間も fan_main は 600・schedule のまま。スケジュールを消すと、まだ送っていない次の回の planned_at で release（done） | 第4章（schedule_request_id、重複排除、リース）、作品04 詳細設計 第7章「window の送り直し」「停止中に過ぎた予定と再起動」、作品04 OQ-18 | 合格 |

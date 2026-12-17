@@ -10,3 +10,6 @@
 [submodule "external/iot-control-hub-rpi"]
 	path = external/iot-control-hub-rpi
 	url = https://github.com/io0323/iot-control-hub-rpi.git
+[submodule "external/iot-env-manager-rpi"]
+	path = external/iot-env-manager-rpi
+	url = https://github.com/io0323/iot-env-manager-rpi.git

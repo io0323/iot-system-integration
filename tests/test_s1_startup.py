@@ -1,7 +1,8 @@
-"""S1 起動とつながり：作品01〜03 のホスト版を1つの環境で起動し、つながりを確かめる。
+"""S1 起動とつながり：作品01〜04 を1つの環境で起動し、つながりを確かめる。
 
 期待値の根拠は iot-common-spec v0.2.5（docs/spec.md の節、open-questions の決定番号）。作品の実装から逆算しない。
-3作品は1回だけ起動し（conftest の running）、各テストは観測した記録に対して条件待ち（上限つき）で確かめる。
+4作品は1回だけ起動し（conftest の running）、各テストは観測した記録に対して条件待ち（上限つき）で確かめる。
+作品04（app-01）は最初に起動する（START_APP04。ほかの作品の BOOT を受けられるように）。状態ディレクトリは新しい。
 """
 
 from __future__ import annotations
@@ -20,7 +21,9 @@ from iotspec.profile import load_profile
 from iotspec.sim.mqtt import BrokerAddress
 
 from tests.conftest import Running
+from tests.support.app04 import poll
 from tests.support.checks import (
+    APP,
     BOOT_TIMEOUT_S,
     GATEWAY,
     MQTT_DEVICE,
@@ -38,7 +41,9 @@ from tests.support.checks import (
 )
 from tests.support.observer import Record, by_kind
 
+START_APP04 = True
 DEVICES = (GATEWAY, UART_DEVICE, MQTT_DEVICE)
+APP04_DEVICES_TIMEOUT_S = 30.0
 HISTORY_TIMEOUT_S = 15.0
 ACL_PROBE_TIMEOUT_S = 10.0
 # telemetry：どのチャネルも2回以上（間隔が測れる）届くまで待つ。上限は最長の周期の stale の基準＋余裕
@@ -258,6 +263,54 @@ def test_gw_01_boot_after_online_once(running: Running) -> None:
     assert detail.get("reset_reason") == "power_on", boot.to_json()
     reason = detail.get("platform_reason")
     assert isinstance(reason, str) and reason, boot.to_json()
+
+
+# ---------------------------------------------------------------- 作品04（app-01）
+def test_app_01_boot_after_online_once(running: Running) -> None:
+    """app-01 は state(online) のあとに BOOT を1回だけ出す（第6章 BOOT、v0.2.6 #58）。状態ディレクトリが新しいので
+    reset_reason は power_on、platform_reason は no_previous_record（作品04 詳細設計 第3章 reset_reason の判定）。
+    BOOT の boot_id は同じ起動の online の state と同じ（第3章 boot_id）。観測の最後まで2回目が来ないことを見るため後の方で流す。"""
+    state = wait_online(running, APP)
+    boot = wait_boot(running, APP)
+    boots = boot_events(running.observer.records, APP)
+    assert len(boots) == 1, [b.to_json() for b in boots]
+    assert state.index < boot.index, (state.to_json(), boot.to_json())
+    assert boot.message is not None and state.message is not None
+    assert boot.message["boot_id"] == state.message["boot_id"], (boot.to_json(), state.to_json())
+    assert boot.payload.get("severity") == "info", boot.to_json()
+    assert boot.payload.get("detail") == {
+        "reset_reason": "power_on",
+        "platform_reason": "no_previous_record",
+    }, boot.to_json()
+    running.report["app_01_boot"] = {
+        "detail": boot.payload.get("detail"),
+        "after_online_ms": round((boot.received_mono - state.received_mono) * 1000),
+    }
+
+
+def test_app04_sees_the_three_devices_online(running: Running) -> None:
+    """作品04 の GET /api/v1/devices に gw-01・mcu-c-01・mcu-cpp-01 が online で出る。mcu-c-01 は bridged_by gw-01
+    （第3章 state の bridged_by、第5章 v0.2.1。作品04 詳細設計 第4章「機器の状態」）。"""
+    for device_id in DEVICES:
+        wait_online(running, device_id)
+
+    def all_online() -> dict[str, dict[str, Any]] | None:
+        devices = running.app04.devices()
+        return (
+            devices if all(devices.get(d, {}).get("status") == "online" for d in DEVICES) else None
+        )
+
+    devices = poll(all_online, APP04_DEVICES_TIMEOUT_S, "作品04 で3台が online")
+    assert devices[UART_DEVICE]["bridged_by"] == GATEWAY, devices[UART_DEVICE]
+    assert devices[GATEWAY]["bridged_by"] is None and devices[MQTT_DEVICE]["bridged_by"] is None
+    # boot_id は線の上の online の state と同じ
+    for device_id in DEVICES:
+        state = wait_online(running, device_id)
+        assert state.message is not None
+        assert devices[device_id]["boot_id"] == state.message["boot_id"], devices[device_id]
+    running.report["app04_devices"] = {
+        d: {k: devices[d][k] for k in ("status", "bridged_by", "boot_id")} for d in DEVICES
+    }
 
 
 # ---------------------------------------------------------------- 全メッセージの検査

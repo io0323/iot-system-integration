@@ -1,6 +1,6 @@
 #!/bin/sh
 # 1つのプロセスを起動・停止する（runner コンテナの中）。up.sh・down.sh とテスト（再起動のシナリオ）が使う。
-#   scripts/proc.sh start <relay|gw-01|mcu-c-01|mcu-cpp-01>
+#   scripts/proc.sh start <relay|gw-01|mcu-c-01|mcu-cpp-01|app-01>
 #   scripts/proc.sh stop  <名前> [TERM|KILL]       既定は TERM。10秒で止まらなければ KILL
 #   scripts/proc.sh alive <名前>                   動いていれば終了コード 0
 #   scripts/proc.sh signal <名前> <STOP|CONT>      シグナルを送るだけ（応答なしを作る。終わるのを待たない）
@@ -11,6 +11,9 @@
 #   IOTSI_MCU_CPP_01_ARGS    作品02 の起動時の引数（--sim・--sim-fault など、作品02 の README「デバッグ入力」）。空白で区切る
 #   IOTSI_MCU_CPP_01_LOG     作品02 の --log（既定 logs/mcu-cpp-01.jsonl）。起動し直すたびに別の名前にする
 #   MCU_CPP_01_RESET_REASON  作品02 のリセット要因（作品02 の README。なければ power_on）
+# app-01（作品04）：$APP04_DIR（/tmp/iotsi/app04）に DB・状態ディレクトリ・レポートを置く。起動の前に app04 db upgrade。
+#   セッションの鍵と API トークン（operator）は、そのディレクトリに無ければ作る（up.sh がシナリオごとにディレクトリを空にする。
+#   起動し直すときは前のものを使う）。テストはトークンを $APP04_DIR/token から読む
 # ログは logs/ に追記する（起動し直しても前のログを残す）。
 . "$(dirname "$0")/lib.sh"
 in_runner "$0" "$@"
@@ -22,6 +25,16 @@ pid_file=$PID_DIR/$name.pid
 
 is_alive() {
   [ -e "$pid_file" ] && kill -0 "$(cat "$pid_file")" 2>/dev/null
+}
+
+app04_env() { # 作品04 の設定（作品04 の README「設定」、詳細設計 第10章）
+  export APP04_SITE=home \
+    APP04_MQTT_URL=mqtt://mosquitto:1883 \
+    APP04_MQTT_PASSWORD="$IOTSPEC_MQTT_PASSWORD" \
+    APP04_DB_PATH="$APP04_DIR/app04.db" \
+    APP04_STATE_DIR="$APP04_DIR/state" \
+    APP04_DATA_DIR="$APP04_DIR/data" \
+    APP04_PROFILES_DIR=/work/external/iot-env-manager-rpi/external/iot-common-spec/profiles
 }
 
 count() { # count <パターン> <ファイル>：一致する行の数（ファイルがなければ 0）
@@ -84,6 +97,22 @@ start)
     # shellcheck disable=SC2086
     spawn "$LOG_DIR/mcu-cpp-01.log" "$BIN_MCU_CPP_01" --broker mosquitto:1883 --log "$jsonl" ${IOTSI_MCU_CPP_01_ARGS:-}
     wait_until 10 "mcu-cpp-01 の MQTT 接続（ログの connect ok）" grep -q '"ev":"connect","result":"ok"' "$jsonl"
+    ;;
+  app-01)
+    app04_env
+    mkdir -p "$APP04_DIR/state" "$APP04_DIR/data"
+    if [ ! -s "$APP04_DIR/session-secret" ]; then
+      (umask 077 && head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$APP04_DIR/session-secret")
+    fi
+    APP04_SESSION_SECRET=$(cat "$APP04_DIR/session-secret")
+    export APP04_SESSION_SECRET
+    "$BIN_APP04" db upgrade >>"$LOG_DIR/app-01.log" 2>&1
+    if [ ! -s "$APP04_DIR/token" ]; then
+      (umask 077 && "$BIN_APP04" token create --role operator --name iotsi >"$APP04_DIR/token.new" &&
+        mv "$APP04_DIR/token.new" "$APP04_DIR/token")
+    fi
+    spawn "$LOG_DIR/app-01.log" "$BIN_APP04" serve --host 127.0.0.1 --port 8000
+    wait_until 30 "app-01 の MQTT 接続（/health）" sh -c "curl -sf $APP04_URL/health | grep -q '\"connected\":true'"
     ;;
   *)
     log "知らない名前：$name"

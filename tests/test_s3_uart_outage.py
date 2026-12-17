@@ -13,6 +13,9 @@
 断の最中の request：
   断の1秒後（offline の前）：2秒×3回の再送（第4章）を使い切って failed（reason は作品03 #22 の target_offline）
   断の6秒後（offline の後）：指令を作らず rejected（target_offline。作品03 #22）
+本物の作品04（P5）：上の確認（代役）のあとで作品04 を起動し、もう一度 15秒の断を作って、断の1秒後・6秒後の要求を作品04 の API から出す。
+  作品04 は対象が offline でも送り（判断は作品03。作品04 詳細設計 第6章）、GET /api/v1/requests/{id} の状態・理由が線の上の
+  request/ack の最終結果と一致する（1秒後は failed・target_offline、6秒後は rejected・target_offline）
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from typing import Any
 from tests.conftest import Running
 from tests.support.app01 import send_request
 from tests.support.checks import (
+    APP,
     GATEWAY,
     UART_DEVICE,
     UART_EVENT_UPSTREAM_LOST,
@@ -327,4 +331,62 @@ def test_resync_after_cut_and_common_checks(running: Running) -> None:
         "最後につないだあとの mcu-c-01 の telemetry",
     )
     running.report["observed_messages"] = assert_schema_and_topics(running.observer.records)
+    assert not acl_denials(running.system.mosquitto_log())
+
+
+def test_app04_requests_during_long_outage(running: Running) -> None:
+    """作品04 の API から、断の1秒後と6秒後に mcu-c-01 への要求を出す。線の上の request/ack は代役のときと同じで
+    （failed・target_offline と rejected・target_offline）、作品04 の要求の状態・理由はその最終結果と同じ。"""
+    app04 = running.app04
+    app04.start()
+    wait_online(running, APP)
+    wait_online(running, UART_DEVICE)
+
+    def fan(level: int) -> str:
+        return app04.request(UART_DEVICE, "set_actuator", {"id": "fan_main", "level": level}, 60)
+
+    cut = running.system.relay.cut()
+    start = float(cut["mono"])
+    try:
+        wait_until_mono(running, start + 1.0, "断の1秒後")
+        during = fan(500)
+        wait_record(
+            running,
+            lambda rs: states(after(rs, start), UART_DEVICE, "offline"),
+            OFFLINE_AFTER_S + 5,
+            "mcu-c-01 の offline",
+        )
+        wait_until_mono(running, start + 6.0, "断の6秒後")
+        after_offline = fan(600)
+        rejected = wait_final_request_ack(running, after_offline, 5)
+        failed = wait_final_request_ack(
+            running, during, (1 + CMD_RETRIES) * CMD_RETRY_INTERVAL_S + 5
+        )
+        wait_until_mono(running, start + LONG_CUT_S, "長い断の終わり")
+    finally:
+        connected = running.system.relay.connect()
+    end = float(connected["mono"])
+    results = {}
+    for request_id, acks, expected in (
+        (during, failed, ("failed", "target_offline")),
+        (after_offline, rejected, ("rejected", "target_offline")),
+    ):
+        final = acks[-1].payload
+        assert (final["status"], final["reason"]) == expected, [a.to_json() for a in acks]
+        record = app04.wait_request(request_id, 5)
+        assert (record["status"], record["reason"]) == (final["status"], final["reason"]), (
+            record,
+            final,
+        )
+        assert record["cmd_id"] == final.get("cmd_id"), (record, final)
+        results[expected[0]] = {k: record[k] for k in ("status", "reason", "attempts")}
+    wait_record(
+        running,
+        lambda rs: states(after(rs, end), UART_DEVICE, "online"),
+        RECOVERY_LIMIT_S,
+        "回復後の mcu-c-01 の online",
+    )
+    running.report["app04_long_cut"] = results
+    assert_schema_and_topics(running.observer.records)
+    assert_no_duplicates_and_increasing(running.observer.records)
     assert not acl_denials(running.system.mosquitto_log())

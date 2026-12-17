@@ -6,6 +6,8 @@ running は1モジュール（1シナリオ）で1回だけ3作品を起動す�
 
 モジュールに MCU_C_01_SCENARIO（作品01 のシナリオ CSV の中身。時刻は作品01 の起動からの ms）があれば、
 logs/scenario-<シナリオ>.csv に書いて作品01 に --scenario で渡す（P2 決定事項1）。
+モジュールの START_APP04 が真なら、作品04（app-01）もいっしょに最初に起動する（scripts/up.sh の IOTSI_START_APP04）。
+そうでないシナリオでも、running.app04.start() で途中から起動できる（作品04 の代役と同時には動かさない）。
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import pytest
 from iotspec.sim.mqtt import BrokerAddress, broker_from_env
 
 from tests.support import retained
+from tests.support.app04 import App04
 from tests.support.observer import Observer
 from tests.support.system import LOG_DIR, System
 
@@ -38,6 +41,11 @@ class Running:
     report: dict[str, Any] = field(default_factory=dict)
     """PR やログに残す計測値（シナリオごとに logs/report-<シナリオ>.json）。"""
 
+    @property
+    def app04(self) -> App04:
+        """本物の作品04（起動・停止と REST API）。"""
+        return App04(self.system)
+
 
 @pytest.fixture(scope="module")
 def running(request: pytest.FixtureRequest, broker: BrokerAddress) -> Iterator[Running]:
@@ -54,6 +62,8 @@ def running(request: pytest.FixtureRequest, broker: BrokerAddress) -> Iterator[R
     mcu_cpp_01_args = getattr(request.module, "MCU_CPP_01_ARGS", None)
     if mcu_cpp_01_args:
         env["IOTSI_MCU_CPP_01_ARGS"] = " ".join(mcu_cpp_01_args)
+    if getattr(request.module, "START_APP04", False):
+        env["IOTSI_START_APP04"] = "1"
     observer = Observer(broker)
     observer.start()
     system = System(env)

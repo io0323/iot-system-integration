@@ -1,7 +1,7 @@
 """retain の state を消す（scripts/up.sh が起動の前に呼ぶ）。
 
 前回の実行の online・offline の state が残っていると、観測者が今回のものと取り違える。
-mcu-c-01 の state は gw-01 が代わりに発行するので gw-01 の名義で消す（ACL：第8章）。
+mcu-c-01 の state は gw-01 が代わりに発行するので gw-01 の名義で消す（ACL：第8章）。app-01 は作品04 の state（P5）。
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import asyncio
 
 from iotspec.sim.mqtt import broker_from_env, client_for
 
-DEVICES = ("gw-01", "mcu-c-01", "mcu-cpp-01")
+DEVICES = ("gw-01", "mcu-c-01", "mcu-cpp-01", "app-01")
 
 
 async def clear(device_ids: tuple[str, ...] = DEVICES) -> None:

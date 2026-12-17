@@ -1,9 +1,10 @@
 [project]
 name = "iot-system-integration"
-version = "0.4.0"
-description = "作品01〜03 のホスト版を結合して確かめるテスト"
+version = "1.0.0"
+description = "作品01〜04 を結合して確かめるテスト"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "httpx>=0.27",
     "iotspec",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",

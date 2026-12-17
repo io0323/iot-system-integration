@@ -10,6 +10,10 @@
   要求元が新しい request_id で送り直して更新する形（v0.2.7 #59）は S6 で確かめる
 - max_on_s を超える lease_s の pump の指令は、ack に limited: true と applied（第4章 リース「安全制約が常に優先」、
   契約テスト limited_applied）。すぐ release する
+- 本物の作品04（P5）：代役の確認のあとで作品04 を起動し、作品04 の API（POST /api/v1/requests）から同じ fan_main 300（lease_s 9）を出す。
+  線の上の流れは代役と同じで、作品04 の要求は done、cmd_id は線の上と同じ、/actuators で fan_main が 300・manual
+  （作品04 詳細設計 第6章・第8章）。同じ request_id の送り直しと pump の limited は代役のまま（作品04 には同じ request_id を
+  送り直す操作の手段がなく、limited は表示しない：作品04 の OQ-12、v0.2.9 の候補）
 """
 
 from __future__ import annotations
@@ -18,7 +22,9 @@ from typing import Any
 
 from tests.conftest import Running
 from tests.support.app01 import resend_request, send_request
+from tests.support.app04 import poll
 from tests.support.checks import (
+    APP,
     GATEWAY,
     MQTT_DEVICE,
     acl_denials,
@@ -28,6 +34,7 @@ from tests.support.checks import (
     assert_schema_and_topics,
     cmd_acks,
     cmds_to,
+    live,
     request_acks,
     wait_final_request_ack,
     wait_online,
@@ -196,6 +203,87 @@ def test_pump_lease_over_max_on_s_is_limited(running: Running, broker: Any) -> N
     running.report["pump_release_to_off_s"] = round(
         off.received_mono - released[-1].received_mono, 2
     )
+
+
+def app_requests(records: list[Record], request_id: str) -> list[Record]:
+    """app-01 が発行した request（第2章：トピックは発信元）。"""
+    return [
+        r
+        for r in live(records)
+        if r.is_kind(APP, "request") and r.payload.get("request_id") == request_id
+    ]
+
+
+def test_app04_request_becomes_cmd_and_ack(running: Running) -> None:
+    """作品04 の API から出した request も、代役と同じく cmd → cmd/ack → request/ack accepted → done になる（第3・4章）。
+    作品04 の GET /requests/{id} は done で、cmd_id は線の上と同じ。/actuators で fan_main が 300・manual（作品04 詳細設計 第6章）。
+    リースは更新されず、受けてから9秒で 0・none に戻る（第4章 リース）。"""
+    app04 = running.app04
+    app04.start()
+    wait_online(running, APP)
+    wait_online(running, MQTT_DEVICE)
+    request_id = app04.request(
+        MQTT_DEVICE, "set_actuator", {"id": "fan_main", "level": 300}, LEASE_S
+    )
+    acks = wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
+    assert [a.payload["status"] for a in acks] == ["accepted", "done"], [a.to_json() for a in acks]
+    sent = app_requests(running.observer.records, request_id)
+    assert len(sent) == 1, [r.to_json() for r in sent]
+    assert sent[0].payload == {
+        "request_id": request_id,
+        "kind": "manual",
+        "target": MQTT_DEVICE,
+        "op": "set_actuator",
+        "args": {"id": "fan_main", "level": 300},
+        "lease_s": LEASE_S,
+    }, sent[0].to_json()
+    cmd_id = acks[-1].payload["cmd_id"]
+    cmds = only_cmd_for(running.observer.records, request_id)
+    assert len(cmds) == 1 and cmds[0].payload["cmd_id"] == cmd_id, [c.to_json() for c in cmds]
+    assert cmds[0].payload["priority"] == "manual" and cmds[0].payload["lease_s"] == LEASE_S
+    ack = wait_record(running, lambda rs: cmd_acks(rs, MQTT_DEVICE, cmd_id), 5, "cmd/ack")
+    assert ack.payload["status"] == "done" and ack.payload["applied"] == {"level": 300}
+    # 作品04 の記録：done、cmd_id は線の上と同じ
+    record = app04.wait_request(request_id, REQUEST_TIMEOUT_S)
+    assert (record["status"], record["cmd_id"], record["origin"], record["kind"]) == (
+        "done",
+        cmd_id,
+        "manual",
+        "manual",
+    ), record
+    # /actuators：fan_main が 300・manual（作品04 は telemetry の actuators から作る）
+    actuator = poll(
+        lambda: (
+            a
+            if (a := app04.actuators()[(MQTT_DEVICE, "fan_main")])["level"] == 300
+            and a["owner"] == "manual"
+            else None
+        ),
+        TELEMETRY_PERIOD_S + MARGIN_S + 2,
+        "作品04 の /actuators で fan_main が 300・manual",
+    )
+    # 作品04 は単発の要求を更新しない：受けてから lease_s で 0・none に戻る
+    back = wait_record(
+        running,
+        lambda rs: [
+            r
+            for r, lv, owner in actuator_levels(
+                after(rs, ack.received_mono), MQTT_DEVICE, "fan_main"
+            )
+            if owner != "manual"
+        ],
+        LEASE_S + TELEMETRY_PERIOD_S + MARGIN_S + 5,
+        "リースの期限で fan_main が manual でなくなる",
+    )
+    after_s = back.received_mono - ack.received_mono
+    assert LEASE_S - 0.2 <= after_s <= LEASE_S + TELEMETRY_PERIOD_S + MARGIN_S, after_s
+    assert len(app_requests(running.observer.records, request_id)) == 1  # 送り直さない
+    running.report["app04_request"] = {
+        "request_to_done_s": round(acks[-1].received_mono - sent[0].received_mono, 3),
+        "app04_record": {k: record[k] for k in ("status", "cmd_id", "attempts")},
+        "actuator": {k: actuator[k] for k in ("level", "owner")},
+        "lease_expired_after_ack_s": round(after_s, 2),
+    }
 
 
 def test_common_checks(running: Running) -> None:

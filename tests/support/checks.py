@@ -240,7 +240,9 @@ def expected_sender(record: Record) -> str:
 
 
 def assert_schema_and_topics(records: list[Record]) -> int:
-    """観測した全メッセージが Schema に適合し、トピックとエンベロープが一致する（第1〜3章）。"""
+    """観測した全メッセージが Schema に適合し、トピックとエンベロープが一致する（第1〜3章）。
+    event の detail の必須の形（DATA_DROPPED・DEVICE_OFFLINE・DEVICE_ONLINE・CLOCK_SKEW、v0.2.9 #66）も Schema が確かめる。
+    request/ack の done が cmd/ack の limited・applied を写していることも、ここで全シナリオについて確かめる（v0.2.9 #67）。"""
     observed = live(records)
     assert observed, "何も観測していない"
     bad = [r.to_json() for r in observed if r.errors or r.message is None]
@@ -251,7 +253,34 @@ def assert_schema_and_topics(records: list[Record]) -> int:
         if r.device_id != expected_sender(r) or KIND_OF_SCHEMA.get(r.schema or "") != r.topic_kind
     ]
     assert not mismatched, json.dumps(mismatched[:5], ensure_ascii=False, indent=1)
+    assert_request_acks_copy_cmd_acks(records)
     return len(observed)
+
+
+RESULT_KEYS = ("limited", "applied")
+
+
+def assert_request_acks_copy_cmd_acks(records: list[Record]) -> int:
+    """request/ack の done の limited・applied は、同じ cmd_id の cmd/ack（done）のものをそのまま写す。cmd/ack に無ければ
+    付けない（第3章 request/ack、v0.2.9 #67）。done 以外に付かないことは Schema が確かめる。比べた件数を返す。"""
+    compared = 0
+    for r in live(records):
+        if r.topic_kind != "request/ack" or r.payload.get("status") != "done":
+            continue
+        cmd_id = r.payload.get("cmd_id")
+        source = [
+            a.payload
+            for a in live(records)
+            if a.topic_kind == "cmd/ack"
+            and a.payload.get("cmd_id") == cmd_id
+            and a.payload.get("status") == "done"
+        ]
+        assert source, f"done の request/ack に対応する cmd/ack（done）がない：{r.to_json()}"
+        expected = {k: source[0][k] for k in RESULT_KEYS if k in source[0]}
+        actual = {k: r.payload[k] for k in RESULT_KEYS if k in r.payload}
+        assert actual == expected, (r.to_json(), source[0])
+        compared += 1
+    return compared
 
 
 def seq_series(records: list[Record]) -> dict[tuple[str, str, str], list[int]]:

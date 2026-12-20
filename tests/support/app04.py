@@ -4,6 +4,7 @@
 - HTTP は作品04 の REST API（/api/v1、作品04 の README「画面と API」・詳細設計 第8章）を httpx で呼ぶ。
   認証は API トークン（operator）。proc.sh が `app04 token create` で作り、/tmp/iotsi/app04/token に置く
 - 待ちはすべて条件待ち（上限つき）。固定の sleep は使わない
+- 画面の文言を確かめるときは、画面のユーザー（operator、proc.sh が `app04 user create` で作る）でログインして HTML を読む
 
 作品04 と代役（tests/support/app01.py）は、どちらも app-01 の名義で state・event を出すので、同じシナリオの中で
 同時に動かさない（代役を使う部分は、作品04 を起動する前か止めたあとに行う）。
@@ -22,6 +23,8 @@ from tests.support.system import RUN_DIR, System
 
 APP04_DIR = RUN_DIR / "app04"
 TOKEN_FILE = APP04_DIR / "token"
+PASSWORD_FILE = APP04_DIR / "password"
+USER_NAME = "iotsi"
 BASE_URL = "http://127.0.0.1:8000"
 API = "/api/v1"
 NAME = "app-01"
@@ -94,6 +97,17 @@ class App04:
         assert response.status_code == 200, response.text
         result: dict[str, Any] = response.json()
         return result
+
+    # ---- 画面（htmx の部品の HTML。API トークンではなくログインのセッションで読む）
+    def page(self, path: str) -> str:
+        password = PASSWORD_FILE.read_text(encoding="utf-8").strip()
+        with httpx.Client(base_url=BASE_URL, timeout=HTTP_TIMEOUT_S) as client:
+            login = client.post("/login", data={"name": USER_NAME, "password": password})
+            assert login.status_code == 303, (login.status_code, login.text)
+            response = client.get(path)
+        # 286 は htmx の「ポーリングを止める」応答（終端になった要求の部品）。本文は 200 と同じく表示される
+        assert response.status_code in (200, 286), (path, response.status_code, response.text)
+        return response.text
 
     # ---- 要求（POST /requests、GET /requests/{id}。作品04 詳細設計 第6章）
     def request(

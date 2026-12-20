@@ -12,8 +12,8 @@
 #   IOTSI_MCU_CPP_01_LOG     作品02 の --log（既定 logs/mcu-cpp-01.jsonl）。起動し直すたびに別の名前にする
 #   MCU_CPP_01_RESET_REASON  作品02 のリセット要因（作品02 の README。なければ power_on）
 # app-01（作品04）：$APP04_DIR（/tmp/iotsi/app04）に DB・状態ディレクトリ・レポートを置く。起動の前に app04 db upgrade。
-#   セッションの鍵と API トークン（operator）は、そのディレクトリに無ければ作る（up.sh がシナリオごとにディレクトリを空にする。
-#   起動し直すときは前のものを使う）。テストはトークンを $APP04_DIR/token から読む
+#   セッションの鍵・API トークン（operator）・画面のユーザー（iotsi、operator）は、そのディレクトリに無ければ作る（up.sh が
+#   シナリオごとにディレクトリを空にする。起動し直すときは前のものを使う）。テストは $APP04_DIR の token・password から読む
 # ログは logs/ に追記する（起動し直しても前のログを残す）。
 . "$(dirname "$0")/lib.sh"
 in_runner "$0" "$@"
@@ -110,6 +110,11 @@ start)
     if [ ! -s "$APP04_DIR/token" ]; then
       (umask 077 && "$BIN_APP04" token create --role operator --name iotsi >"$APP04_DIR/token.new" &&
         mv "$APP04_DIR/token.new" "$APP04_DIR/token")
+    fi
+    if [ ! -s "$APP04_DIR/password" ]; then
+      (umask 077 && head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$APP04_DIR/password.new" &&
+        "$BIN_APP04" user create --role operator --name iotsi <"$APP04_DIR/password.new" >>"$LOG_DIR/app-01.log" 2>&1 &&
+        mv "$APP04_DIR/password.new" "$APP04_DIR/password")
     fi
     spawn "$LOG_DIR/app-01.log" "$BIN_APP04" serve --host 127.0.0.1 --port 8000
     wait_until 30 "app-01 の MQTT 接続（/health）" sh -c "curl -sf $APP04_URL/health | grep -q '\"connected\":true'"

@@ -13,7 +13,8 @@
 - 本物の作品04（P5）：代役の確認のあとで作品04 を起動し、作品04 の API（POST /api/v1/requests）から同じ fan_main 300（lease_s 9）を出す。
   線の上の流れは代役と同じで、作品04 の要求は done、cmd_id は線の上と同じ、/actuators で fan_main が 300・manual
   （作品04 詳細設計 第6章・第8章）。同じ request_id の送り直しと pump の limited は代役のまま（作品04 には同じ request_id を
-  送り直す操作の手段がなく、limited は表示しない：作品04 の OQ-12、v0.2.9 の候補）
+  送り直す操作の手段がない。作品04 での limited の表示は S6 で確かめる）
+- request/ack の done には cmd/ack（done）の limited・applied がそのまま付く（第3章、v0.2.9 #67）
 """
 
 from __future__ import annotations
@@ -91,6 +92,9 @@ def test_request_becomes_cmd_and_ack(running: Running, broker: Any) -> None:
     )
     assert ack.payload["limited"] is False, ack.to_json()
     assert cmds[0].index < ack.index < acks[-1].index
+    # request/ack の done：cmd/ack の limited・applied をそのまま写す（v0.2.9 #67）
+    assert acks[-1].payload["limited"] is False, acks[-1].to_json()
+    assert acks[-1].payload["applied"] == {"level": 300}, acks[-1].to_json()
     # telemetry：fan_main は 300、owner manual（第3章 telemetry の owner）
     level = wait_record(
         running,
@@ -130,6 +134,8 @@ def test_same_request_id_is_executed_once(running: Running, broker: Any) -> None
         "status": "done",
         "cmd_id": first["cmd_id"],
         "reason": None,
+        "limited": False,
+        "applied": {"level": 300},
     }, again.to_json()
     wait_until_mono(running, again.received_mono + MARGIN_S, "送り直しのあとの観測")
     assert len(only_cmd_for(running.observer.records, request_id)) == 1, (
@@ -182,6 +188,8 @@ def test_pump_lease_over_max_on_s_is_limited(running: Running, broker: Any) -> N
     assert ack.payload["limited"] is True and "level" in (ack.payload.get("applied") or {}), (
         ack.to_json()
     )
+    assert acks[-1].payload["limited"] is True, acks[-1].to_json()
+    assert acks[-1].payload["applied"] == ack.payload["applied"], acks[-1].to_json()
     release = send_request(
         broker, {"kind": "manual", "target": MQTT_DEVICE, "op": "release", "args": {"id": "pump"}}
     )

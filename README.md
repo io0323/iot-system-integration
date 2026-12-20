@@ -10,14 +10,14 @@
 | 01 | [iot-thermal-guard-stm32](https://github.com/io0323/iot-thermal-guard-stm32) | mcu-c-01 | UART で 03 へ |
 | 02 | [iot-modular-node-esp32](https://github.com/io0323/iot-modular-node-esp32) | mcu-cpp-01 | MQTT |
 | 03 | [iot-control-hub-rpi](https://github.com/io0323/iot-control-hub-rpi) | gw-01 | MQTT、01 の変換 |
-| 04 | [iot-env-manager-rpi](https://github.com/io0323/iot-env-manager-rpi) | app-01 | MQTT。保存・表示・分析と、REST API から 03 への request（[詳細設計](https://github.com/io0323/iot-env-manager-rpi/blob/v0.9.0/docs/design/02-detailed-design.md)） |
+| 04 | [iot-env-manager-rpi](https://github.com/io0323/iot-env-manager-rpi) | app-01 | MQTT。保存・表示・分析と、REST API から 03 への request（[詳細設計](https://github.com/io0323/iot-env-manager-rpi/blob/v0.9.1/docs/design/02-detailed-design.md)） |
 | 04 の代役 | iotspec のシミュレータ（role app-01、[tests/support/app01.py](tests/support/app01.py)） | app-01 | 作品04 の操作では作れない形の request（同じ request_id の送り直し、lease 9秒など）。作品04 と同時には動かさない |
 
 ## 最新の結果
 
-v1.0.0（2026-12-17）：共通仕様 v0.2.8・作品01 v0.2.1・作品02 v0.1.4・作品03 v0.9.6・作品04 v0.9.0 で、S1〜S10 が 77/77 を3回とも合格
-（pytest 1回 12分17秒〜12分52秒、ビルドを含めた全体で約13分。目安は15分以内）。P4 の約6分35秒から延びたのは、作品04 の保持のリース（60秒）の
-期限を待つ試験（S6・S10）と、window のスケジュールの始まりの分を待つ時間（S10）のため。
+v1.1.0（2026-12-20）：共通仕様 v0.2.9・作品01 v0.2.1・作品02 v0.1.4・作品03 v0.9.9・作品04 v0.9.1 で、S1〜S10 と単体テストが 88/88 を3回とも合格
+（pytest 1回 12分46秒〜12分53秒、ビルドを含めた全体で約13分。目安は15分以内）。作品04 の保持のリース（60秒）の期限を待つ試験（S6・S10）と、
+window のスケジュールの始まりの分を待つ時間（S10）が長い。
 これまでの組み合わせと日ごとの記録は [versions.lock.md](versions.lock.md) の「合格した組み合わせ」と「結果」。
 
 | シナリオ | 内容 |
@@ -27,7 +27,7 @@ v1.0.0（2026-12-17）：共通仕様 v0.2.8・作品01 v0.2.1・作品02 v0.1.4
 | S3 | UART の断と回復 |
 | S4・S4b | 作品01 の再起動、gw-01 の再起動 |
 | S5 | request → cmd → ack |
-| S6・S6b | リースの更新と期限切れ・調停、ポンプの安全制約 |
+| S6・S6b | リースの更新と期限切れ・調停、安全制約で丸められた結果の伝達（作品04 の表示まで）、ポンプの安全制約 |
 | S7 | 再送と重複排除、期限を過ぎた cmd は実行されない |
 | S8 | 作品02 の再起動 |
 | S9 | 作品04 の取り込み（最新値・イベント・件数、gw-01 の停止で mcu-c-01 が不明） |
@@ -56,7 +56,8 @@ submodule の更新は必ず `scripts/submodules.sh update`（`--init --recursiv
 `app04` を動かす（[scripts/proc.sh](scripts/proc.sh) の `app-01`）。起動の前に `app04 db upgrade`、そのあと `app04 serve --host 127.0.0.1 --port 8000`。
 設定は環境変数（作品04 の README「設定」）：`APP04_SITE=home`、`APP04_MQTT_URL=mqtt://mosquitto:1883`、`APP04_MQTT_PASSWORD`（ほかの作品と同じ
 `IOTSPEC_MQTT_PASSWORD`）、`APP04_SESSION_SECRET`（シナリオごとに乱数で作る）、DB・状態ディレクトリ・レポートは `/tmp/iotsi/app04/` の下、
-プロファイルは作品04 の中の共通仕様の `profiles/`。テストから呼ぶ API トークンは `app04 token create --role operator --name iotsi` で作る。
+プロファイルは作品04 の中の共通仕様の `profiles/`。テストから呼ぶ API トークンは `app04 token create --role operator --name iotsi` で、
+画面の文言を読むためのユーザーは `app04 user create --role operator --name iotsi`（パスワードはシナリオごとの乱数）で作る。
 `scripts/up.sh` はシナリオの初めにこのディレクトリを空にするので、作品04 の BOOT はいつも power_on（no_previous_record）から始まる。
 
 ## Mosquitto の設定

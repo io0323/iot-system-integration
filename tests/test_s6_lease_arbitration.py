@@ -16,7 +16,9 @@
 - request から作ったリースは要求元が更新する（第4章 リース、v0.2.7 #59）：app-01 が lease_s/3（3秒）ごとに新しい request_id で
   送り直すと、作品03 はそれぞれを新しい cmd_id の cmd にし、led_grow は最初のリースの期限を越えて 400・manual のまま。
   送り直しをやめると、作品03 は更新せず、最後の指令の受信から lease_s で既定値（0・none）に戻る
-- 本物の作品04 の保持（P5）：代役の確認のあとで作品04 を起動し、POST /api/v1/holds で led_grow 400 を保持する。作品04 は lease_s 60 の
+- 丸められたことは request/ack の done の limited・applied で要求元に伝わる（第3章、v0.2.9 #67）。2回目の高温の間に本物の作品04 から
+  fan_main 300 を要求し、作品04 の API が limited・applied を返し、画面が「安全制約により 100% で実行しました」と出すことを確かめる
+- 本物の作品04 の保持（P5）：代役の確認のあと、POST /api/v1/holds で led_grow 400 を保持する。作品04 は lease_s 60 の
   request を、開始から20秒ごとに新しい request_id で送り直し（v0.2.7 #59、作品04 詳細設計 第6章「保持」）、作品03 はそれぞれを
   新しい cmd_id の cmd にする。最初のリースの期限（60秒）を越えても 400・manual のまま。DELETE /holds/{id} で release が出て 0・none に戻る。
   ルールの hold・schedule の優先度・lease 9秒の送り直しは代役のまま（作品04 は lease_s 60 の保持と、優先度 manual の操作しか出さない）
@@ -61,6 +63,7 @@ REQUEST_TIMEOUT_S = 10.0
 # 作品02 の起動からの秒（刺激）
 HUMID_ON, HUMID_OFF = 3, 30
 HOT_ON, HOT_OFF = 3, 12
+HOT2_ON, HOT2_OFF = 58, 85  # 作品04 の要求が安全制約で丸められる確認（代役の送り直しのあと）
 SOIL_FAULT = (18, 45)
 MCU_CPP_01_ARGS = [
     "--sim",
@@ -71,6 +74,10 @@ MCU_CPP_01_ARGS = [
     f"temp_air=46@{HOT_ON}",
     "--sim",
     f"temp_air=25@{HOT_OFF}",
+    "--sim",
+    f"temp_air=46@{HOT2_ON}",
+    "--sim",
+    f"temp_air=25@{HOT2_OFF}",
     "--sim-fault",
     f"soil_moisture@{SOIL_FAULT[0]}-{SOIL_FAULT[1]}",
 ]
@@ -88,6 +95,7 @@ HOLD_RENEW_S = 20
 HOLD_LEVEL = 400
 HOLD_UNTIL = timedelta(minutes=10)
 HOLD_RENEW_TOLERANCE_S = 1.0
+INTERLOCK_TIMEOUT_S = 5.0
 
 
 def start_mono(running: Running) -> float:
@@ -154,6 +162,9 @@ def test_interlock_beats_manual_request(running: Running, broker: Any) -> None:
     assert ack.payload["limited"] is True and ack.payload["applied"] == {"level": 1000}, (
         ack.to_json()
     )
+    # request/ack の done にも、そのまま写る（第3章 request/ack、v0.2.9 #67）
+    assert acks[-1].payload["limited"] is True, acks[-1].to_json()
+    assert acks[-1].payload["applied"] == {"level": 1000}, acks[-1].to_json()
     fan = wait_record(
         running,
         lambda rs: [
@@ -444,13 +455,55 @@ def app_requests(records: list[Record], actuator: str) -> list[Record]:
     ]
 
 
-def test_app04_hold_renews_with_new_request_ids(running: Running) -> None:
-    """作品04 の保持：lease_s 60 の request を20秒ごとに新しい request_id で送り直し、作品03 はそれぞれを新しい cmd_id の
-    cmd（manual、lease 60）にする。最初のリースの期限を越えても led_grow は 400・manual。解除で release → 0・none
-    （第4章 リース、v0.2.7 #59、作品04 詳細設計 第6章「保持」）。ルールを外し、代役の送り直しが期限で戻ったあとに行う。"""
+def test_app04_shows_limited_result(running: Running) -> None:
+    """高温インターロックの間に、作品04 の API から fan_main 300 を要求する。作品02 は 1000 に丸めて done・limited true、
+    作品03 は limited・applied を request/ack の done に写す（第3・4章、v0.2.9 #67）。作品04 はその値を記録して API で返し、
+    画面に「安全制約により 100% で実行しました」と出す（作品04 詳細設計 第6章・第8章。丸められても done で、失敗ではない）。"""
     app04 = running.app04
     app04.start()
     wait_online(running, APP)
+    hot = at(running, HOT2_ON)
+    wait_record(
+        running,
+        lambda rs: [
+            r
+            for r, lv, o in actuator_levels(after(rs, hot), MQTT_DEVICE, "fan_main")
+            if (lv, o) == (1000, "interlock")
+        ],
+        INTERLOCK_TIMEOUT_S,
+        "2回目の高温で fan_main が 1000・interlock",
+    )
+    request_id = app04.request(
+        MQTT_DEVICE, "set_actuator", {"id": "fan_main", "level": 300}, LEASE_S
+    )
+    acks = wait_final_request_ack(running, request_id, REQUEST_TIMEOUT_S)
+    assert [a.payload["status"] for a in acks] == ["accepted", "done"], [a.to_json() for a in acks]
+    done = acks[-1].payload
+    assert done["limited"] is True and done["applied"] == {"level": 1000}, acks[-1].to_json()
+    ack = cmd_acks(running.observer.records, MQTT_DEVICE, done["cmd_id"])
+    assert ack and ack[0].payload["limited"] is True, [a.to_json() for a in ack]
+    assert ack[0].payload["applied"] == {"level": 1000}, ack[0].to_json()
+
+    record = app04.wait_request(request_id, REQUEST_TIMEOUT_S)
+    assert (record["status"], record["limited"], record["applied"]) == (
+        "done",
+        True,
+        {"level": 1000},
+    ), record
+    page = app04.page(f"/partials/requests/{request_id}")
+    assert "安全制約により 100% で実行しました" in page, page
+    running.report["app04_limited"] = {
+        "request_ack": done,
+        "record": {k: record[k] for k in ("status", "limited", "applied")},
+    }
+
+
+def test_app04_hold_renews_with_new_request_ids(running: Running) -> None:
+    """作品04 の保持：lease_s 60 の request を20秒ごとに新しい request_id で送り直し、作品03 はそれぞれを新しい cmd_id の
+    cmd（manual、lease 60）にする。最初のリースの期限を越えても led_grow は 400・manual。解除で release → 0・none
+    （第4章 リース、v0.2.7 #59、作品04 詳細設計 第6章「保持」）。ルールを外し、代役の送り直しが期限で戻ったあとに行う
+    （作品04 は前のテストで起動した）。"""
+    app04 = running.app04
     begin = time.monotonic()
     started = app04.start_hold(MQTT_DEVICE, "led_grow", HOLD_LEVEL, datetime.now(UTC) + HOLD_UNTIL)
     hold_id = int(started["id"])

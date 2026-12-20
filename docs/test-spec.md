@@ -1,7 +1,7 @@
 # test-spec：シナリオと期待値と根拠
 
-期待値は iot-common-spec（v0.2.8）の節・決定番号（#NN）を根拠にし、作品の実装から逆算しない（[CLAUDE.md](../CLAUDE.md)）。
-作品04 の振る舞い（API・保持・スケジュール・reset_reason）は、作品04 の[詳細設計](../external/iot-env-manager-rpi/docs/design/02-detailed-design.md)（v0.9.0）の章を根拠にする。
+期待値は iot-common-spec（v0.2.9）の節・決定番号（#NN）を根拠にし、作品の実装から逆算しない（[CLAUDE.md](../CLAUDE.md)）。
+作品04 の振る舞い（API・保持・スケジュール・reset_reason）は、作品04 の[詳細設計](../external/iot-env-manager-rpi/docs/design/02-detailed-design.md)（v0.9.1）の章を根拠にする。
 仕様に定めがなく決めたものは [open-questions.md](open-questions.md) の番号（「OQ #N」）を書く。作品の設計書を根拠にしたものは作品名を書く。
 
 ## 共通の前提
@@ -18,11 +18,17 @@
 | gw-01 の状態ディレクトリ | `scripts/up.sh` が実行の初めに空にする。gw-01 を起動し直すシナリオ（S4b）では空にしない | P2 決定事項3 |
 | 実行環境 | 手元は Docker Compose（Mosquitto と runner、Ubuntu 24.04）。CI は GitHub Actions の ubuntu-latest で、PR と main への push のたびに同じ `scripts/test.sh` で S1〜S10 を全部流す。最初に `scripts/submodules.sh check` で versions.lock.md と submodule（中のものも含む）を照合し、違えば止める | CLAUDE.md、P4 決定事項 |
 | 待ち | 固定の sleep ではなく条件待ち（上限つき）。固定の時間で待つのは刺激そのものの長さ（断・停止の秒数）だけ | CLAUDE.md |
-| 作品04（app-01） | 本物の作品04（v0.9.0）を `scripts/proc.sh start app-01` で runner の中に起動する（`app04 db upgrade` → `app04 serve --host 127.0.0.1 --port 8000`）。DB・状態ディレクトリ・セッションの鍵・API トークン（operator）は `/tmp/iotsi/app04` に置き、`scripts/up.sh` がシナリオごとに空にする（S10 は同じものを使って起動し直す）。テストは REST API（/api/v1）を httpx で呼ぶ | P5 の決定（2026-12-17）、作品04 README・詳細設計 第10章 |
+| 作品04（app-01） | 本物の作品04（v0.9.1）を `scripts/proc.sh start app-01` で runner の中に起動する（`app04 db upgrade` → `app04 serve --host 127.0.0.1 --port 8000`）。DB・状態ディレクトリ・セッションの鍵・API トークン（operator）・画面のユーザー（operator、パスワードは乱数）は `/tmp/iotsi/app04` に置き、`scripts/up.sh` がシナリオごとに空にする（S10 は同じものを使って起動し直す）。テストは REST API（/api/v1）を httpx で呼び、画面の文言を確かめるとき（S6 の limited）だけログインして画面の部品（HTML）を読む | P5 の決定（2026-12-17）、作品04 README・詳細設計 第10章 |
 | 作品04 と代役 | 代役（iotspec のシミュレータの App01、[tests/support/app01.py](../tests/support/app01.py)）も残す。どちらも app-01 の名義で state・event を出し、retain の state を上書きしあうので、同じシナリオの中で同時に動かさない（代役の確認のあとで作品04 を起動する） | P5 の決定 |
 
 どのシナリオでも、最後に次を確かめる：全メッセージが Schema に適合し、トピックの `{device_id}`・kind とエンベロープが合う（第1〜3章。cmd・request/ack のトピックは宛先、発信元は gw-01。第2章の表）／
-`(device_id, boot_id, kind, seq)` の重複がなく seq が増える（第3章 seq、第5章 重複。offline の state は外す、v0.2.1）／Mosquitto の ACL の拒否がない（第8章）。
+`(device_id, boot_id, kind, seq)` の重複がなく seq が増える（第3章 seq、第5章 重複。offline の state は外す、v0.2.1）／Mosquitto の ACL の拒否がない（第8章）／
+done の request/ack の `limited`・`applied` が、同じ cmd_id の cmd/ack（done）のものと同じ（無ければ付かない。第3章 request/ack、v0.2.9 #67）。
+
+event の detail の必須の形（v0.2.9 #66：DATA_DROPPED は `source`・`count`、DEVICE_OFFLINE・DEVICE_ONLINE は `device_id`、CLOCK_SKEW は `device_id`・`ts`）は、
+`event.schema.json` が定めているので、観測者の Schema 検査で確かめる。専用の判定は足さない。検査が必須のキーの欠けを本当に不合格にすることは、
+[tests/unit/test_observer_schema.py](../tests/unit/test_observer_schema.py) で DATA_DROPPED・DEVICE_OFFLINE・DEVICE_ONLINE について確かめる
+（DEVICE_OFFLINE・DEVICE_ONLINE はシナリオで実際に出る。DATA_DROPPED は捨てたときだけ出るので、出たときに検査する）。
 
 ## シナリオ
 
@@ -58,14 +64,15 @@
 | | | 再起動の前に指令がある形：gw-01 は最初の CMD（GET_STATUS）より前に HEARTBEAT（uptime_ms が前の起動より小さい）を送る。前の起動と同じ cmd_ref の GET_STATUS に STATE が返り、同じ cmd_ref の SET_FAN_OVERRIDE（700）も実行される（cmd/ack の applied 700、作品01 のファンが 700） | v0.2.6 #57 | 合格（作品01 v0.2.1・作品03 v0.9.4） |
 | S5 request → cmd → ack | [test_s5_request_cmd_ack.py](../tests/test_s5_request_cmd_ack.py) | app-01 の request（manual、fan_main 300、lease_s 9）→ cmd（priority manual、同じ op・args・lease_s、origin request）1回 → cmd/ack（done、applied 300、limited false）→ request/ack accepted → done（cmd_id は cmd のもの） | 第3章 request・cmd・cmd/ack、第4章 | 合格 |
 | | | telemetry の actuators で fan_main が 300・owner manual | 第3章 telemetry の owner（v0.2.1）、P3 決定事項2 | 合格 |
-| | | 同じ request_id の送り直し：done と同じ cmd_id が返り、cmd は1回だけ | 第4章（request_id を1時間記憶） | 合格 |
+| | | 同じ request_id の送り直し：done と同じ cmd_id・limited false・applied 300 が返り、cmd は1回だけ | 第4章（request_id を1時間記憶）、v0.2.9 #67 | 合格 |
 | | | request のリースは受信時刻＋lease_s で切れ、fan_main は 0・none に戻る（要求元の送り直しによる更新は S6 で確かめる） | 第4章 リース | 合格（ack から約 9.9秒。telemetry の周期の分遅れて見える） |
-| | | max_on_s（30秒）を超える lease_s の pump：cmd/ack に limited true と applied。release で 0 | 第4章 リース（安全制約が優先）、profiles/mcu-cpp-01.yaml | 合格 |
+| | | max_on_s（30秒）を超える lease_s の pump：cmd/ack と request/ack の done に limited true と applied。release で 0 | 第4章 リース（安全制約が優先）、v0.2.9 #67、profiles/mcu-cpp-01.yaml | 合格 |
 | | | **作品04**：POST /api/v1/requests で fan_main 300（lease_s 9）。request（manual）は1回、cmd → cmd/ack done → request/ack accepted → done。作品04 の要求は done で cmd_id が線の上と同じ、/actuators で 300・manual。単発は更新しないので受けてから9秒で 0・none | 第3・4章、作品04 詳細設計 第6章・第8章 | 合格（ack から 9.55〜9.67秒で戻る。2026-12-17 の3回） |
 | S6 リースと調停 | [test_s6_lease_arbitration.py](../tests/test_s6_lease_arbitration.py) | ルールの hold：作品03 は lease_s/3（3秒）ごとに新しい cmd_id で送り直し、その間 led_grow は 700・auto | 第4章 リース | 合格 |
 | | | auto の制御中の schedule の request は rejected（lower_priority） | 第3章 request/ack の reason、第4章 優先度 | 合格 |
 | | | manual（lease 4秒）が上書きし、その期限のあと作品03 がルールの指令を引き継いで 700・auto に戻す | 第4章 優先度、作品03 open-questions #24 | 合格 |
-| | | 高温インターロック中の fan_main 300：cmd/ack は limited true・applied 1000、owner interlock | 第4章 優先度（interlock が最上位）、作品02 #20・#21 | 合格 |
+| | | 高温インターロック中の fan_main 300：cmd/ack は limited true・applied 1000、request/ack の done にも同じ limited・applied、owner interlock | 第4章 優先度（interlock が最上位）、第3章 request/ack（v0.2.9 #67）、作品02 #20・#21 | 合格 |
+| | | **作品04**：2回目の高温（46℃）のインターロック中に POST /api/v1/requests で fan_main 300。request/ack の done に limited true・applied 1000 が付き、GET /requests/{id} も limited true・applied `{"level": 1000}`、画面（`/partials/requests/{id}`）は「安全制約により 100% で実行しました」 | 第3・4章、v0.2.9 #67、作品04 詳細設計 第6章（表示の文言） | 合格 |
 | | | 土壌水分センサーの故障中の pump：cmd/ack rejected（unsafe）、request/ack failed（unsafe） | 作品02 #23、作品03 open-questions #22 | 合格 |
 | | | 条件が外れたら RULE_CLEARED と release、led_grow は 0・none、そのあと更新はない | 作品03 基本設計 第6章 | 合格 |
 | | | app-01 が新しい request_id で lease_s/3（3秒）ごとに4回送り直す：作品03 はそれぞれを新しい cmd_id の cmd（manual、lease 9）にし、led_grow は最初のリースの期限を越えて 400・manual のまま。送り直しをやめると作品03 は更新せず、最後の cmd/ack から lease_s で 0・none に戻る | 第4章 リース、v0.2.7 #59、OQ #7 | 合格（約18.7秒保ち、送り直しをやめて約9.5〜9.7秒で戻る。2026-12-11 の3回） |
@@ -100,8 +107,8 @@
 | 同じ request_id の送り直し（作品03 が重複として現在の状態を返し、cmd は1回） | S5 | 作品04 は応答を受けた request_id を送り直さない（契約 ack_tracking）。応答がない間の再送は S7 で本物の作品04 で確かめる |
 | lease_s 9 の request と、新しい request_id による3秒ごとの更新 | S5・S6 | 作品04 の保持は lease_s 60・20秒ごとの更新に固定（作品04 詳細設計 第6章）。本物の更新は S6・S10 で確かめる |
 | schedule の優先度（auto の制御中の schedule の request は rejected（lower_priority）） | S6 | 作品04 の schedule の request は、決めた時刻にしか出せず、ルールの保持の間に合わせられない |
-| pump の limited（max_on_s を超える lease_s） | S5 | 作品04 は request/ack に limited が入るまで表示しない（作品04 OQ-12、共通仕様 v0.2.9 の候補） |
-| 断の間・応答なしの代役の要求（S3・S7）、インターロック中の fan・センサー故障中の pump（S6） | S3・S6・S7 | 時刻が刺激（作品02 の起動からの秒）に結びついている。S3・S7 は作品04 でも同じ形をもう一度確かめる |
+| pump の limited（max_on_s を超える lease_s） | S5 | lease_s が max_on_s を超えるときの規約の確認として代役のまま残す。作品04 の limited の記録と表示は、S6 のインターロック中の fan で確かめる（v0.2.9 #67） |
+| 断の間・応答なしの代役の要求（S3・S7）、インターロック中の fan・センサー故障中の pump（S6） | S3・S6・S7 | 時刻が刺激（作品02 の起動からの秒）に結びついている。S3・S7 と S6 の fan は作品04 でも同じ形をもう一度確かめる |
 
 ## 仕様の対象だが、このリポジトリでは確かめないもの
 
